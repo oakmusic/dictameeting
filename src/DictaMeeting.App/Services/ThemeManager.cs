@@ -7,11 +7,73 @@ namespace DictaMeeting.App.Services;
 /// Gestor de temas de la aplicación (Modo Claro / Modo Oscuro).
 /// Permite alternar dinámicamente entre la paleta clara estilo Apple (por defecto) y oscura.
 /// </summary>
+public enum ThemeMode
+{
+    /// <summary>Sigue el modo de Windows y cambia solo cuando Windows cambia (por defecto).</summary>
+    System,
+    Light,
+    Dark
+}
+
 public static class ThemeManager
 {
     public static bool IsDarkMode { get; private set; } = false;
 
+    public static ThemeMode Mode { get; private set; } = ThemeMode.System;
+
     public static event Action<bool>? ThemeChanged;
+
+    /// <summary>Elige el modo y aplica el tema resultante. Con Sistema, escucha los cambios de Windows.</summary>
+    public static void SetMode(ThemeMode mode)
+    {
+        Mode = mode;
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+        if (mode == ThemeMode.System)
+        {
+            Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+        }
+
+        ApplyTheme(Resolve(mode));
+    }
+
+    public static bool Resolve(ThemeMode mode) => mode switch
+    {
+        ThemeMode.Dark => true,
+        ThemeMode.Light => false,
+        _ => IsWindowsInDarkMode()
+    };
+
+    /// <summary>Lee «AppsUseLightTheme» del registro: 0 = modo oscuro de las aplicaciones.</summary>
+    public static bool IsWindowsInDarkMode()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            return key?.GetValue("AppsUseLightTheme") is int value && value == 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static void OnUserPreferenceChanged(object? sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+    {
+        if (Mode != ThemeMode.System) return;
+        if (e.Category != Microsoft.Win32.UserPreferenceCategory.General && e.Category != Microsoft.Win32.UserPreferenceCategory.VisualStyle) return;
+
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher == null) return;
+        dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (Mode == ThemeMode.System)
+            {
+                var dark = IsWindowsInDarkMode();
+                if (dark != IsDarkMode) ApplyTheme(dark);
+            }
+        }));
+    }
 
     public static void ApplyTheme(bool darkMode)
     {

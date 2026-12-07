@@ -1,0 +1,184 @@
+<UserControl x:Class="DictaMeeting.App.Views.OnboardingDialog"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:vm="clr-namespace:DictaMeeting.App.ViewModels"
+             xmlns:behaviors="clr-namespace:DictaMeeting.App.Behaviors"
+             xmlns:controls="clr-namespace:DictaMeeting.App.Controls"
+             xmlns:enums="clr-namespace:DictaMeeting.Meetings.Enums;assembly=DictaMeeting.Meetings"
+             xmlns:loc="clr-namespace:DictaMeeting.App.Markup"
+             xmlns:md="clr-namespace:Markdig.Wpf;assembly=Markdig.Wpf"
+             mc:Ignorable="d">
+    <!-- ============================================================= -->
+    <!-- 10. MODAL OVERLAY: ASISTENTE DE PRIMER ARRANQUE (MODELOS BÁSICOS) -->
+    <!-- ============================================================= -->
+    <Grid Background="{DynamicResource ModalOverlayBrush}" Visibility="{Binding IsFirstRunModelsModalOpen, Converter={StaticResource BoolToVisConverter}}">
+        <Border Width="560" HorizontalAlignment="Center" VerticalAlignment="Center" Background="{DynamicResource BgSecondaryBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="14" Padding="28">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="30" ShadowDepth="8" Direction="270" Opacity="0.30" Color="#000000" />
+            </Border.Effect>
+            <Grid>
+                <Grid.RowDefinitions>
+                    <!-- Header -->
+                    <RowDefinition Height="Auto" />
+                    <!-- Location Selector -->
+                    <RowDefinition Height="Auto" />
+                    <!-- Models List -->
+                    <RowDefinition Height="Auto" />
+                    <!-- Progress / Error / Actions -->
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Header -->
+                <StackPanel Grid.Row="0" Margin="0,0,0,14">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,6">
+                        <Border Width="38" Height="38" CornerRadius="8" Background="{DynamicResource AccentLightBrush}" Margin="0,0,12,0" VerticalAlignment="Center">
+                            <Path Data="{StaticResource GeoChip}" Stroke="{DynamicResource AccentPrimaryBrush}" StrokeThickness="1.5" Width="18" Height="18" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="{loc:Loc Onboarding_Title}" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                            <TextBlock Text="{loc:Loc Onboarding_Subtitle}" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" />
+                        </StackPanel>
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- Location Selector & Minimum Requirement Callout -->
+                <StackPanel Grid.Row="1" Margin="0,0,0,14">
+                    <!-- Location Selector Box -->
+                    <Border Background="{DynamicResource CardItemBgBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,0,0,10">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                <TextBlock Text="{loc:Loc Onboarding_Location_Label}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                                <Border Background="{DynamicResource BgTertiaryBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="5,1" Margin="6,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding ModelsDirectoryTypeBadge}" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                </Border>
+                            </StackPanel>
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Grid.Column="0" Text="{Binding EditableModelsDirectory, UpdateSourceTrigger=PropertyChanged}" FontSize="11" Height="30" VerticalContentAlignment="Center" Margin="0,0,6,0" ToolTip="{Binding CurrentModelsDirectory}" />
+                                <Button Grid.Column="1" Content="Aplicar" Style="{StaticResource SecondaryButton}" Command="{Binding ApplyModelsDirectoryCommand}" Height="30" Padding="10,0" Margin="0,0,6,0" FontSize="11" />
+                                <Button Grid.Column="2" Content="{loc:Loc Models_Change_Folder}" Style="{StaticResource SecondaryButton}" Command="{Binding ChangeModelsDirectoryCommand}" Height="30" Padding="10,0" FontSize="11" />
+                            </Grid>
+                            <TextBlock Text="{Binding DetectedModelsSummary}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Callout: Requisito Mínimo Obligatorio -->
+                    <Border Background="{DynamicResource AccentLightBrush}" BorderBrush="{DynamicResource AccentPrimaryBrush}" BorderThickness="1" CornerRadius="8" Padding="12,10">
+                        <StackPanel>
+                            <TextBlock Text="Requisito mínimo: disponer de al menos un modelo ASR instalado para poder transcribir audio." FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource AccentPrimaryBrush}" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding MinimumAsrStatusText}" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- Models List -->
+                <ItemsControl Grid.Row="2" ItemsSource="{Binding FirstRunModels}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="{x:Type vm:FirstRunModelItemViewModel}">
+                            <Border Background="{DynamicResource CardItemBgBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,0,0,10">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <!-- Model Title and Role -->
+                                    <StackPanel Grid.Row="0" Grid.Column="0" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        <TextBlock Text="{Binding Role}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" />
+                                    </StackPanel>
+
+                                    <!-- Size and Status Badge -->
+                                    <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding FormattedSize}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
+
+                                        <!-- Downloaded state (green badge) -->
+                                        <Border Background="{DynamicResource SuccessBrush}" CornerRadius="6" Padding="8,4" Visibility="{Binding IsDownloaded, Converter={StaticResource BoolToVisConverter}}">
+                                            <TextBlock Text="{loc:Loc Onboarding_Available_Badge}" FontSize="11" FontWeight="Bold" Foreground="White" />
+                                        </Border>
+
+                                        <!-- Pending / Waiting / In-progress text badge when not yet completed -->
+                                        <Border Background="{DynamicResource BgTertiaryBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6" Padding="8,4" Visibility="{Binding IsDownloaded, Converter={StaticResource InverseBoolToVisConverter}}">
+                                            <TextBlock Text="{Binding StatusText}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        </Border>
+                                    </StackPanel>
+
+                                    <!-- Progress Bar & details when downloading -->
+                                    <Grid Grid.Row="1" Grid.ColumnSpan="2" Margin="0,8,0,0" Visibility="{Binding IsDownloading, Converter={StaticResource BoolToVisConverter}}">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <ProgressBar Grid.Row="0" Value="{Binding DownloadProgress}" Maximum="1.0" Height="4" Background="{DynamicResource BgTertiaryBrush}" Foreground="{DynamicResource AccentPrimaryBrush}" BorderThickness="0" />
+                                        <TextBlock Grid.Row="1" Text="{Binding ProgressText}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Right" Margin="0,4,0,0" />
+                                    </Grid>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <!-- Bottom Section: Progress, Errors, and Buttons -->
+                <StackPanel Grid.Row="3" Margin="0,10,0,0">
+                    <!-- Error Banner (if error occurred) -->
+                    <Border Background="{DynamicResource AccentLightBrush}" BorderBrush="{DynamicResource DangerBrush}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,16" Visibility="{Binding FirstRunHasError, Converter={StaticResource BoolToVisConverter}}">
+                        <StackPanel>
+                            <TextBlock Text="{loc:Loc Onboarding_Attention_Title}" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource DangerBrush}" Margin="0,0,0,4" />
+                            <TextBlock Text="{Binding FirstRunErrorMessage}" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" LineHeight="18" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Total Progress Bar (when downloading) -->
+                    <Border Background="{DynamicResource CardItemBgBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,0,0,16" Visibility="{Binding IsFirstRunDownloading, Converter={StaticResource BoolToVisConverter}}">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,6">
+                                <TextBlock Text="{Binding FirstRunStatusMessage}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding FirstRunTotalProgressPercentText}" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource AccentPrimaryBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                            </Grid>
+                            <ProgressBar Value="{Binding FirstRunTotalProgress}" Maximum="1.0" Height="6" Background="{DynamicResource BgTertiaryBrush}" Foreground="{DynamicResource AccentPrimaryBrush}" BorderThickness="0" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Buttons Row: Idle state (not downloading) -->
+                    <Grid Visibility="{Binding IsFirstRunDownloading, Converter={StaticResource InverseBoolToVisConverter}}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <!-- Continuar sin descargar / Ahora no (Left) -->
+                        <Button Grid.Column="0" Content="{loc:Loc Onboarding_Skip_Button}" Style="{StaticResource GhostButton}" Command="{Binding DismissFirstRunModalCommand}" Height="38" Padding="14,0" FontSize="13" Foreground="{DynamicResource TextMutedBrush}" ToolTip="{loc:Loc Onboarding_Skip_Tooltip}" />
+
+                        <!-- Right actions: Botón explícito «Descargar modelos» y botón de descarga rápida -->
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Visibility="{Binding FirstRunHasError, Converter={StaticResource InverseBoolToVisConverter}}">
+                            <Button Content="Descargar modelos..." Style="{StaticResource SecondaryButton}" Command="{Binding OpenModelCatalogFromFirstRunCommand}" Height="38" Padding="16,0" FontSize="13" Margin="0,0,8,0" ToolTip="Consultar el catálogo de modelos y seleccionar cuáles instalar" />
+                            <Button Content="{Binding FirstRunDownloadButtonText}" Style="{StaticResource PrimaryButton}" Command="{Binding StartFirstRunDownloadsCommand}" Height="38" Padding="20,0" FontWeight="SemiBold" FontSize="13" />
+                        </StackPanel>
+
+                        <!-- If error: Reintentar and Continuar -->
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Visibility="{Binding FirstRunHasError, Converter={StaticResource BoolToVisConverter}}">
+                            <Button Content="{loc:Loc Onboarding_Continue_Button}" Style="{StaticResource SecondaryButton}" Command="{Binding CloseFirstRunModalAfterErrorCommand}" Height="38" Padding="16,0" Margin="0,0,8,0" />
+                            <Button Content="{loc:Loc Onboarding_Retry_Button}" Style="{StaticResource PrimaryButton}" Command="{Binding StartFirstRunDownloadsCommand}" Height="38" Padding="18,0" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Buttons Row: Downloading state -->
+                    <Grid Visibility="{Binding IsFirstRunDownloading, Converter={StaticResource BoolToVisConverter}}">
+                        <Button Content="{loc:Loc Models_Action_Cancel}" Style="{StaticResource DangerButton}" Command="{Binding CancelFirstRunDownloadsCommand}" Height="36" Padding="18,0" HorizontalAlignment="Right" FontSize="12.5" />
+                    </Grid>
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

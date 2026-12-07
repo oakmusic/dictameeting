@@ -8,6 +8,12 @@ This document lists the open-source libraries, native runtimes, and Artificial I
 
 ## 1. .NET Libraries and Runtimes
 
+### Windows SDK WinRT Projections (Microsoft.Windows.SDK.NET 10.0.19041 / C#/WinRT 2.2)
+- **Components**: `Microsoft.Windows.SDK.NET.dll`, `WinRT.Runtime.dll` (shipped by the .NET SDK when targeting `net9.0-windows10.0.19041.0`)
+- **Repository**: [microsoft/CsWinRT](https://github.com/microsoft/CsWinRT)
+- **License**: MIT License
+- **Usage**: Access to Windows Graphics Capture and WinRT imaging for the optional single-window screenshots.
+
 ### CommunityToolkit.Mvvm (v8.4.2)
 - **Repository**: [CommunityToolkit/dotnet](https://github.com/CommunityToolkit/dotnet)
 - **License**: MIT License
@@ -59,6 +65,21 @@ This document lists the open-source libraries, native runtimes, and Artificial I
 - **License**: MIT License
 - **Usage**: Secure decompression of tar.bz2 and zip archives when downloading model packages from remote repositories.
 
+### Markdig (v0.22.0) / Markdig.Wpf (v0.5.0.1)
+- **Repository**: [xoofx/markdig](https://github.com/xoofx/markdig) / [Kryptos-FR/markdig.wpf](https://github.com/Kryptos-FR/markdig.wpf)
+- **License**: BSD 2-Clause License (Markdig) / MIT License (Markdig.Wpf)
+- **Usage**: Parsing the minutes' Markdown to display them on screen and to convert them to Word and PDF.
+
+### DocumentFormat.OpenXml (v3.5.1)
+- **Repository**: [dotnet/Open-XML-SDK](https://github.com/dotnet/Open-XML-SDK)
+- **License**: MIT License
+- **Usage**: Generating the minutes as a Word document (.docx) with styles, lists, tables and links.
+
+### PDFsharp / MigraDoc (v6.2.4)
+- **Repository**: [empira/PDFsharp](https://github.com/empira/PDFsharp)
+- **License**: MIT License (the 6.2.x line; versions 6.5 and later are released under AGPL-3.0 and are not used)
+- **Usage**: Generating the minutes as PDF with the fonts installed in Windows.
+
 ---
 
 ## 2. Artificial Intelligence Models
@@ -101,3 +122,4 @@ This document lists the open-source libraries, native runtimes, and Artificial I
 - **Windows CoreAudio / WASAPI**: Audio hardware access via native Windows COM interfaces (`MMDevApi.dll`, `AudioSes.dll`).
 - **Windows DPAPI (Data Protection API)**: User-level secret encryption and decryption backed by the Windows user profile cryptographic key (`Crypt32.dll`).
 - **Windows Media Foundation**: Standard system audio encoding (`mfplat.dll`).
+- **Windows Graphics Capture / Direct3D 11**: Capture of a single user-chosen window (`Windows.Graphics.Capture`, `d3d11.dll`) and JPEG encoding through Windows Imaging Component.

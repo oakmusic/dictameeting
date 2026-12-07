@@ -4,8 +4,8 @@
 ; =====================================================================
 
 #define MyAppName "DictaMeeting"
-#define MyAppVersion "1.6.0"
-#define MyAppNumericVersion "1.6.0.0"
+#define MyAppVersion "2.0"
+#define MyAppNumericVersion "2.0.0.0"
 #define MyAppPublisher "Aritz Villodas"
 #define MyAppURL "https://github.com/oakmusic/dictameeting"
 #define MyAppExeName "DictaMeeting.exe"

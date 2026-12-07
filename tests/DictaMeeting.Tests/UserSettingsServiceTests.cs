@@ -82,7 +82,7 @@ public class UserSettingsServiceTests
     }
 
     [Fact]
-    public void MainViewModel_SettingsModalAndSummaries_WorkCorrectly()
+    public void MainViewModel_PreparationSummaries_WorkCorrectly()
     {
         var tempFile = Path.Combine(Path.GetTempPath(), $"vm_settings_test_{Guid.NewGuid():N}.json");
         try
@@ -125,17 +125,6 @@ public class UserSettingsServiceTests
                 aiActaService,
                 secureStorage,
                 userSettingsService);
-
-            // Modal initial state
-            Assert.False(vm.IsMeetingSettingsModalOpen);
-
-            // Open modal
-            vm.OpenMeetingSettingsCommand.Execute(null);
-            Assert.True(vm.IsMeetingSettingsModalOpen);
-
-            // Close modal
-            vm.CloseMeetingSettingsCommand.Execute(null);
-            Assert.False(vm.IsMeetingSettingsModalOpen);
 
             // Test summary properties
             Assert.NotNull(vm.MicrophoneSummary);

@@ -37,6 +37,10 @@ public partial class TranscriptSegmentViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(HasSpeakerLabel))]
     private bool _showSpeakerLabel = true;
 
+    /// <summary>Durante esta intervención se tomó al menos una captura de pantalla.</summary>
+    [ObservableProperty]
+    private bool _hasScreenshot;
+
     /// <summary>
     /// Indica si se debe mostrar el badge/etiqueta del interlocutor en la tarjeta.
     /// Solo se muestra si hay un nombre de interlocutor no vacío y corresponde al inicio de su intervención

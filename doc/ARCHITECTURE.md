@@ -30,6 +30,7 @@ DictaMeeting/
 │   ├── DictaMeeting.Diarization/      (Diarización, Reconciliación de Speakers)
 │   ├── DictaMeeting.AI/               (Cliente OpenRouter, Generador de Actas)
 │   ├── DictaMeeting.Infrastructure/   (DPAPI, Repositorio de Reuniones en Disco, Logs)
+│   ├── DictaMeeting.ScreenCapture/    (Capturas de ventana con Windows Graphics Capture, detector de cambios)
 │   ├── DictaMeeting.Launcher/         (Lanzador Win32 nativo para arranque limpio sin consola)
 │   └── DictaMeeting.App/              (WPF, MVVM, DI Host, Estilos Modernos, Views)
 │
@@ -47,6 +48,7 @@ graph TD
     App --> Meetings[DictaMeeting.Meetings]
     App --> AI[DictaMeeting.AI]
     App --> Infra[DictaMeeting.Infrastructure]
+    App --> ScreenCapture[DictaMeeting.ScreenCapture]
 
     Audio --> Meetings
     Transcription --> Meetings
@@ -221,7 +223,17 @@ Meetings/
       transcript.txt     (Transcripción en texto plano)
       audio.mp3          (Grabación comprimida de la reunión)
       acta.md            (Acta generada con IA, si fue solicitada)
+      capturas/          (Capturas JPEG de la ventana elegida e index.json, si la función está activada)
 ```
+
+### Capturas de Pantalla de Ventana (`DictaMeeting.ScreenCapture`)
+Función opcional que guarda pantallazos de UNA ventana durante la grabación, solo cuando su contenido cambia:
+- `IWindowCaptureService` → `WindowsGraphicsCaptureService`: crea un `GraphicsCaptureItem` desde el HWND (`IGraphicsCaptureItemInterop`), abre una sesión efímera con un `Direct3D11CaptureFramePool` de 1 búfer, toma el primer fotograma, lo copia a CPU (`SoftwareBitmap`) y libera pool y sesión. Sin coste entre capturas; cursor excluido.
+- `IWindowEnumerationService` → `Win32WindowEnumerationService`: lista de ventanas tipo Alt+Tab y estado `IsIconic`/`IsWindow` (minimizada o cerrada).
+- `IFrameChangeDetector` → `FrameChangeDetector`: luminancia, reducción a 320 px por promedio de área, desenfoque gaussiano separable 5×5, diferencia absoluta con umbral por píxel y porcentaje de píxeles cambiados dentro de la región de interés (márgenes ignorados). Se compara siempre con la última captura **guardada**.
+- `IScreenshotStorageService` → `ScreenshotStorageService`: JPEG (calidad 80 %) en `capturas/` con nombre `hh-mm-ss_captura_NNN_aaaa-mm-dd_HH-mm-ss.jpg` e índice `index.json` escrito de forma atómica.
+- `IScreenshotSessionService` → `ScreenshotSessionService`: bucle en segundo plano (`PeriodicTimer` de 1 s) que vigila la ventana y captura al vencer el intervalo. `MainViewModel` solo lo arranca tras iniciar la captura de audio y lo detiene antes de pararla; los fallos nunca se propagan al pipeline de audio.
+- El proyecto apunta a `net9.0-windows10.0.19041.0` (proyecciones WinRT) con `SupportedOSPlatformVersion` 10.0.17763; si `GraphicsCaptureSession.IsSupported()` es falso (Windows anterior a 1903) la función se desactiva en la interfaz.
 
 ### Seguridad de Credenciales
 - La clave de API para OpenRouter o proveedores compatibles se almacena cifrada a nivel de usuario en Windows mediante la API DPAPI:

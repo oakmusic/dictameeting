@@ -7,7 +7,7 @@
 param(
     [string]$Configuration = "Release",
     [string]$Runtime = "win-x64",
-    [string]$Version = "1.6.0",
+    [string]$Version = "2.0",
     [switch]$SkipTests = $false,
     [string]$CertificatePath = $env:CODE_SIGN_CERTIFICATE,
     [string]$CertificatePassword = $env:CODE_SIGN_PASSWORD,
@@ -25,6 +25,7 @@ $MeetingsDir = Join-Path $PublishDir "Meetings"
 $LauncherProject = Join-Path $RootDir "src\DictaMeeting.Launcher\DictaMeeting.Launcher.csproj"
 $AppIcon = Join-Path $RootDir "src\DictaMeeting.App\Resources\app.ico"
 $InstallerDir = Join-Path $DistDir "installer"
+$RootPublish = Join-Path $RootDir "publish"
 $ZipFile = Join-Path $DistDir "DictaMeeting-v$Version-$Runtime-portable.zip"
 $ProjectFile = Join-Path $RootDir "src\DictaMeeting.App\DictaMeeting.App.csproj"
 $SolutionFile = Join-Path $RootDir "DictaMeeting.sln"
@@ -111,8 +112,15 @@ if (-not $SkipTests) {
 # 2. Limpiar directorios de distribucion previos
 Write-Host ""
 Write-Host "[2/5] Preparando directorios de destino..." -ForegroundColor Yellow
-Get-Process -Name "DictaMeeting" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-Start-Sleep -Milliseconds 200
+$RunningApps = Get-CimInstance Win32_Process -Filter "Name = 'DictaMeeting.exe'" |
+    Where-Object {
+        $_.ExecutablePath -and
+        ($_.ExecutablePath.StartsWith($PublishDir, [StringComparison]::OrdinalIgnoreCase) -or
+         $_.ExecutablePath.StartsWith($RootPublish, [StringComparison]::OrdinalIgnoreCase))
+    }
+if ($RunningApps) {
+    throw "Cierre manualmente DictaMeeting desde los directorios de publicación antes de reconstruir."
+}
 if (Test-Path $DistDir) {
     Remove-Item -Path $DistDir -Recurse -Force
 }
@@ -163,11 +171,11 @@ $LicenseFile = Join-Path $RootDir "LICENSE"
 if (Test-Path $LicenseFile) {
     Copy-Item $LicenseFile -Destination $DataDir
 }
-$NoticesFile = Join-Path $RootDir "THIRD-PARTY-NOTICES.md"
+$NoticesFile = Join-Path $RootDir "doc\THIRD-PARTY-NOTICES.md"
 if (Test-Path $NoticesFile) {
     Copy-Item $NoticesFile -Destination $DataDir
 }
-$NoticesEnFile = Join-Path $RootDir "THIRD-PARTY-NOTICES.en.md"
+$NoticesEnFile = Join-Path $RootDir "doc\THIRD-PARTY-NOTICES.en.md"
 if (Test-Path $NoticesEnFile) {
     Copy-Item $NoticesEnFile -Destination $DataDir
 }
@@ -242,9 +250,6 @@ Write-Host "     - $MeetingsDir (Carpeta de reuniones)" -ForegroundColor Gray
 Write-Host "     - $DataDir (Binarios protegidos, sin createdump ni artefactos de depuracion)" -ForegroundColor Gray
 
 # Sincronizar directorio de pruebas local publish/ con los binarios limpios
-Get-Process -Name "DictaMeeting" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-Start-Sleep -Milliseconds 300
-$RootPublish = Join-Path $RootDir "publish"
 if (Test-Path $RootPublish) {
     Remove-Item -Path $RootPublish -Recurse -Force
 }

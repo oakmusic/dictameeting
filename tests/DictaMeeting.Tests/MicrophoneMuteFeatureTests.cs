@@ -360,6 +360,7 @@ public class MicrophoneMuteFeatureTests
         public void StartRecording(string destinationCompressedFilePath) { IsRecording = true; }
         public void WriteChunk(ReadOnlySpan<float> floatSamples) { }
         public Task<string> StopRecordingAsync(CancellationToken cancellationToken = default) { IsRecording = false; return Task.FromResult(string.Empty); }
+        public void AbortRecording() { IsRecording = false; }
         public void Dispose() { }
     }
 }

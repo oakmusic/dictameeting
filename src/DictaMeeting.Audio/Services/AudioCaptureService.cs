@@ -19,6 +19,9 @@ public class AudioCaptureService : IAudioCaptureService
 
     private WasapiCapture? _micCapture;
     private WasapiLoopbackCapture? _sysCapture;
+    // WasapiCapture no libera el MMDevice que recibe: se guardan para liberarlos al parar
+    private MMDevice? _micDevice;
+    private MMDevice? _sysDevice;
 
     private bool _isCapturing;
     private bool _isMonitoring;
@@ -125,6 +128,8 @@ public class AudioCaptureService : IAudioCaptureService
         }
         catch (Exception ex)
         {
+            // Un dispositivo pudo arrancar antes de que fallara el otro: no dejarlo capturando
+            StopInternalCapture();
             _logger?.LogError(ex, "Error al iniciar la monitorización de audio.");
             CaptureErrorOccurred?.Invoke(this, GetUserFriendlyErrorMessage(ex));
         }
@@ -168,6 +173,10 @@ public class AudioCaptureService : IAudioCaptureService
         }
         catch (Exception ex)
         {
+            // Deshacer el arranque parcial: si no, el micrófono seguiría abierto y la grabación
+            // quedaría "en curso", impidiendo iniciar ninguna otra reunión hasta reiniciar la app
+            StopInternalCapture();
+            _recordingService.AbortRecording();
             _logger?.LogError(ex, "Error al iniciar la captura de audio.");
             CaptureErrorOccurred?.Invoke(this, GetUserFriendlyErrorMessage(ex));
             throw;
@@ -205,17 +214,12 @@ public class AudioCaptureService : IAudioCaptureService
         // 1. Iniciar captura de micrófono si está habilitada
         if (CaptureMicrophone)
         {
-            MMDevice? micDevice = null;
-            if (SelectedMicrophone != null && !string.IsNullOrEmpty(SelectedMicrophone.Id))
-            {
-                try { micDevice = enumerator.GetDevice(SelectedMicrophone.Id); } catch { }
-            }
-
-            micDevice ??= enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Communications)
-                          ?? enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Multimedia);
+            var micDevice = ResolveDevice(enumerator, SelectedMicrophone, DataFlow.Capture, Role.Communications)
+                            ?? TryGetDefaultDevice(enumerator, DataFlow.Capture, Role.Multimedia);
 
             if (micDevice != null)
             {
+                _micDevice = micDevice;
                 _micCapture = new WasapiCapture(micDevice);
                 _micCapture.DataAvailable += OnMicDataAvailable;
                 _micCapture.RecordingStopped += OnMicRecordingStopped;
@@ -230,16 +234,11 @@ public class AudioCaptureService : IAudioCaptureService
         // 2. Iniciar captura de loopback de audio del sistema si está habilitada
         if (CaptureSystemAudio)
         {
-            MMDevice? renderDevice = null;
-            if (SelectedSystemDevice != null && !string.IsNullOrEmpty(SelectedSystemDevice.Id))
-            {
-                try { renderDevice = enumerator.GetDevice(SelectedSystemDevice.Id); } catch { }
-            }
-
-            renderDevice ??= enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            var renderDevice = ResolveDevice(enumerator, SelectedSystemDevice, DataFlow.Render, Role.Multimedia);
 
             if (renderDevice != null)
             {
+                _sysDevice = renderDevice;
                 _sysCapture = new WasapiLoopbackCapture(renderDevice);
                 _sysCapture.DataAvailable += OnSystemDataAvailable;
                 _sysCapture.RecordingStopped += OnSystemRecordingStopped;
@@ -250,34 +249,66 @@ public class AudioCaptureService : IAudioCaptureService
                 _logger?.LogWarning("No se encontró dispositivo de reproducción para WASAPI Loopback.");
             }
         }
+
+        if ((CaptureMicrophone || CaptureSystemAudio) && _micCapture == null && _sysCapture == null)
+        {
+            throw new InvalidOperationException("No se encontró ningún dispositivo de audio disponible para grabar.");
+        }
     }
+
+    /// <summary>Dispositivo seleccionado si sigue existiendo; si no, el predeterminado del rol indicado (o null si no hay).</summary>
+    private static MMDevice? ResolveDevice(MMDeviceEnumerator enumerator, AudioDevice? selected, DataFlow flow, Role defaultRole)
+    {
+        if (selected != null && !string.IsNullOrEmpty(selected.Id))
+        {
+            try { return enumerator.GetDevice(selected.Id); } catch { }
+        }
+        return TryGetDefaultDevice(enumerator, flow, defaultRole);
+    }
+
+    // GetDefaultAudioEndpoint lanza CoreAudioException si no hay dispositivo predeterminado
+    private static MMDevice? TryGetDefaultDevice(MMDeviceEnumerator enumerator, DataFlow flow, Role role)
+        => enumerator.TryGetDefaultAudioEndpoint(flow, role, out var device) ? device : null;
 
     private void StopInternalCapture()
     {
-        try
+        // Cada dispositivo se libera por separado: un fallo en uno no debe dejar el otro abierto
+        if (_micCapture != null)
         {
-            if (_micCapture != null)
+            try
             {
                 _micCapture.DataAvailable -= OnMicDataAvailable;
                 _micCapture.RecordingStopped -= OnMicRecordingStopped;
                 _micCapture.StopRecording();
                 _micCapture.Dispose();
-                _micCapture = null;
             }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "Excepción menor al liberar el cliente WASAPI del micrófono.");
+            }
+            _micCapture = null;
+        }
 
-            if (_sysCapture != null)
+        if (_sysCapture != null)
+        {
+            try
             {
                 _sysCapture.DataAvailable -= OnSystemDataAvailable;
                 _sysCapture.RecordingStopped -= OnSystemRecordingStopped;
                 _sysCapture.StopRecording();
                 _sysCapture.Dispose();
-                _sysCapture = null;
             }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "Excepción menor al liberar el cliente WASAPI del audio del sistema.");
+            }
+            _sysCapture = null;
         }
-        catch (Exception ex)
-        {
-            _logger?.LogWarning(ex, "Excepción menor al liberar clientes WASAPI.");
-        }
+
+        try { _micDevice?.Dispose(); } catch { }
+        _micDevice = null;
+        try { _sysDevice?.Dispose(); } catch { }
+        _sysDevice = null;
     }
 
     private void OnMicDataAvailable(object? sender, WaveInEventArgs e)

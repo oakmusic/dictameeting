@@ -11,6 +11,20 @@ public class Meeting
     public string Title { get; set; } = "Nueva Reunión";
     public string Organizer { get; set; } = string.Empty;
     public string Company { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Nombre de la carpeta de la reunión en disco. Se fija la primera vez que se calcula (o al leerla del disco)
+    /// para que cambiar el título no cree una carpeta nueva. No se serializa: el disco es la fuente de verdad.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? StorageFolderName { get; set; }
+
+    /// <summary>
+    /// Prefijo de los archivos de la reunión (p. ej. "Titulo_2026-12-06_09-35"). Estable por el mismo motivo.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? StorageFileBaseName { get; set; }
+
     public DateTime Date { get; set; } = DateTime.Now;
     public DateTimeOffset? StartTime { get; set; }
     public DateTimeOffset? EndTime { get; set; }
@@ -180,6 +194,73 @@ public class Meeting
         }
 
         return speakerId;
+    }
+
+    /// <summary>
+    /// Copia de <paramref name="latest"/> los datos que edita el usuario (título, metadatos, participantes esperados
+    /// y actas). Lo usa el procesamiento en segundo plano antes de guardar, para no pisar lo que el usuario cambió
+    /// mientras tanto.
+    /// </summary>
+    public void ApplyUserEditsFrom(Meeting latest)
+    {
+        if (latest == null || ReferenceEquals(latest, this)) return;
+
+        Title = latest.Title;
+        Organizer = latest.Organizer;
+        Company = latest.Company;
+        Notes = latest.Notes;
+        ExpectedParticipants = latest.ExpectedParticipants?.ToList() ?? new();
+        ActaVersions = latest.ActaVersions?.ToList() ?? new();
+        SelectedActaVersionId = latest.SelectedActaVersionId;
+        ActaMarkdown = latest.ActaMarkdown;
+    }
+
+    /// <summary>
+    /// Aplica los nombres que el usuario ha puesto a las voces en <paramref name="latest"/>, solo para las voces
+    /// que también existen aquí (mismo ID). No crea voces nuevas.
+    /// </summary>
+    public void ApplySpeakerNamesFrom(Meeting latest)
+    {
+        if (latest == null || ReferenceEquals(latest, this)) return;
+
+        foreach (var edited in latest.Participants)
+        {
+            var current = Participants.FirstOrDefault(p => string.Equals(p.Id, edited.Id, StringComparison.OrdinalIgnoreCase));
+            if (current != null &&
+                !string.IsNullOrWhiteSpace(edited.DisplayName) &&
+                !string.Equals(current.DisplayName, edited.DisplayName, StringComparison.Ordinal))
+            {
+                UpdateSpeakerDisplayName(edited.Id, edited.DisplayName);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Copia de <paramref name="processed"/> todo lo que produce el procesamiento final (transcripción, voces,
+    /// centroides y estados). Lo usa la interfaz al terminar el procesamiento para que un guardado posterior
+    /// de la reunión abierta no restaure datos antiguos.
+    /// </summary>
+    public void ApplyProcessingResultsFrom(Meeting processed)
+    {
+        if (processed == null || ReferenceEquals(processed, this)) return;
+
+        // Se conservan las mismas listas (Clear + AddRange) por si alguien guarda una referencia a ellas
+        var transcript = processed.Transcript.ToList();
+        Transcript.Clear();
+        Transcript.AddRange(transcript);
+        var participants = processed.Participants.ToList();
+        Participants.Clear();
+        Participants.AddRange(participants);
+        SpeakerCentroids = new Dictionary<string, float[]>(processed.SpeakerCentroids ?? new(), StringComparer.OrdinalIgnoreCase);
+        ProcessingStatus = processed.ProcessingStatus;
+        ProcessingStatusText = processed.ProcessingStatusText;
+        ProcessingModel = processed.ProcessingModel;
+        ProcessingError = processed.ProcessingError;
+        ProcessingProgress = processed.ProcessingProgress;
+        TranscriptionStatus = processed.TranscriptionStatus;
+        TranscriptionError = processed.TranscriptionError;
+        DiarizationStatus = processed.DiarizationStatus;
+        DiarizationError = processed.DiarizationError;
     }
 
     /// <summary>

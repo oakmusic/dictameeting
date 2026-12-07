@@ -61,6 +61,7 @@ public class TwoPassModelSelectionTests
     internal class DummyModelManager : IModelManager
     {
         public string ModelsDirectory { get; private set; } = "C:\\test\\models";
+        public HashSet<ModelSize> DownloadedModels { get; } = Enum.GetValues<ModelSize>().ToHashSet();
         public void SetModelsDirectory(string path) => ModelsDirectory = path;
 
         public Task<HardwareCapabilities> DetectHardwareAsync()
@@ -79,13 +80,13 @@ public class TwoPassModelSelectionTests
         {
             return new List<TranscriptionModelInfo>
             {
-                new() { Size = ModelSize.Qwen3_06B, Name = "Qwen3_06B", IsDownloaded = true },
-                new() { Size = ModelSize.Qwen3_17B, Name = "Qwen3_17B", IsDownloaded = true },
-                new() { Size = ModelSize.Tiny, Name = "Tiny", IsDownloaded = true },
-                new() { Size = ModelSize.Base, Name = "Base", IsDownloaded = true },
-                new() { Size = ModelSize.Small, Name = "Small", IsDownloaded = true },
-                new() { Size = ModelSize.Medium, Name = "Medium", IsDownloaded = true },
-                new() { Size = ModelSize.LargeV3Turbo, Name = "LargeV3Turbo", IsDownloaded = true },
+                new() { Size = ModelSize.Qwen3_06B, Name = "Qwen3_06B", IsDownloaded = DownloadedModels.Contains(ModelSize.Qwen3_06B) },
+                new() { Size = ModelSize.Qwen3_17B, Name = "Qwen3_17B", IsDownloaded = DownloadedModels.Contains(ModelSize.Qwen3_17B) },
+                new() { Size = ModelSize.Tiny, Name = "Tiny", IsDownloaded = DownloadedModels.Contains(ModelSize.Tiny) },
+                new() { Size = ModelSize.Base, Name = "Base", IsDownloaded = DownloadedModels.Contains(ModelSize.Base) },
+                new() { Size = ModelSize.Small, Name = "Small", IsDownloaded = DownloadedModels.Contains(ModelSize.Small) },
+                new() { Size = ModelSize.Medium, Name = "Medium", IsDownloaded = DownloadedModels.Contains(ModelSize.Medium) },
+                new() { Size = ModelSize.LargeV3Turbo, Name = "LargeV3Turbo", IsDownloaded = DownloadedModels.Contains(ModelSize.LargeV3Turbo) },
             };
         }
 
@@ -130,14 +131,15 @@ public class TwoPassModelSelectionTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private (MainViewModel vm, MockTranscriptionService transcriber, DummyMeetingRepository repo) CreateViewModel()
+    private (MainViewModel vm, MockTranscriptionService transcriber, DummyMeetingRepository repo) CreateViewModel(
+        DummyModelManager? modelManager = null)
     {
         var repo = new DummyMeetingRepository();
         var meetingService = new MeetingService(repo);
         var docExporter = new DocumentExporter();
         var audioDeviceService = new AudioDeviceService();
         var audioCaptureService = new MockAudioCaptureService();
-        var modelManager = new DummyModelManager();
+        modelManager ??= new DummyModelManager();
         var transcriptionService = new MockTranscriptionService();
         var livePipeline = new DummyLivePipeline();
         var diarizationService = new PyAnnoteCommunity1DiarizationService();
@@ -203,6 +205,27 @@ public class TwoPassModelSelectionTests
     }
 
     [Fact]
+    public void ModelSelectors_DisableMissingModelsAndRefreshAfterInstallation()
+    {
+        var modelManager = new DummyModelManager();
+        modelManager.DownloadedModels.Remove(ModelSize.Tiny);
+        var (vm, _, _) = CreateViewModel(modelManager);
+
+        var liveTiny = vm.AvailableLiveModels.First(model => model.ModelSize == ModelSize.Tiny);
+        var finalTiny = vm.AvailableFinalModels.First(model => model.ModelSize == ModelSize.Tiny);
+        Assert.False(liveTiny.IsAvailable);
+        Assert.False(finalTiny.IsAvailable);
+        Assert.Equal("Modelo no instalado. Descárgalo desde Ajustes > Modelos.", liveTiny.AvailabilityTooltip);
+
+        modelManager.DownloadedModels.Add(ModelSize.Tiny);
+        vm.RefreshModelCatalog();
+
+        Assert.True(liveTiny.IsAvailable);
+        Assert.True(finalTiny.IsAvailable);
+        Assert.Null(liveTiny.AvailabilityTooltip);
+    }
+
+    [Fact]
     public void TwoPass_SynchronizesSelectedLiveModel_And_SelectedModel()
     {
         var (vm, _, _) = CreateViewModel();
@@ -219,45 +242,175 @@ public class TwoPassModelSelectionTests
     }
 
     [Fact]
-    public async Task TwoPass_StartAndStopMeeting_SwitchesToFinalModelWhenDifferent()
+    public async Task TwoPass_StartAndStopMeeting_UsesFastestInstalledForLive_AndChosenQualityForFinal()
     {
         var (vm, transcriber, repo) = CreateViewModel();
 
-        // Configurar En Vivo = Base, Final = Small
-        vm.SelectedLiveModel = vm.AvailableLiveModels.First(m => m.ModelSize == ModelSize.Base);
-        vm.SelectedFinalModel = vm.AvailableFinalModels.First(m => m.ModelSize == ModelSize.Small);
+        // Fase 2 · §5: el modelo en vivo no se elige; la calidad final sí
+        vm.FinalTranscriptionModel = ModelSize.Qwen3_17B;
 
-        // Iniciar reunión
         await vm.StartMeetingCommand.ExecuteAsync(null);
 
-        // En vivo debe haber inicializado con el modelo Base
-        Assert.Equal(ModelSize.Base, transcriber.CurrentModel);
+        // En vivo: el más rápido instalado (Qwen3 0.6B)
+        Assert.Equal(ModelSize.Qwen3_06B, transcriber.CurrentModel);
 
-        // Detener reunión (dispara post-procesado Two-Pass)
         await vm.StopMeetingCommand.ExecuteAsync(null);
 
-        // El transcriptor debe haber cambiado al modelo Final (Small)
-        Assert.Equal(ModelSize.Small, transcriber.CurrentModel);
+        // Máxima calidad: el transcriptor pasa a Qwen3 1.7B
+        Assert.Equal(ModelSize.Qwen3_17B, transcriber.CurrentModel);
     }
 
     [Fact]
-    public async Task TwoPass_StartAndStopMeeting_PreservesModelWhenSameAsLiveSelected()
+    public async Task TwoPass_StartAndStopMeeting_FastQualityKeepsLiveModel()
     {
         var (vm, transcriber, repo) = CreateViewModel();
 
-        // Configurar En Vivo = Base, Final = Mismo que en vivo
-        vm.SelectedLiveModel = vm.AvailableLiveModels.First(m => m.ModelSize == ModelSize.Base);
-        vm.SelectedFinalModel = vm.AvailableFinalModels.First(m => m.IsSameAsLive);
+        vm.FinalTranscriptionModel = ModelSize.Qwen3_06B;
 
-        // Iniciar reunión
+        await vm.StartMeetingCommand.ExecuteAsync(null);
+        Assert.Equal(ModelSize.Qwen3_06B, transcriber.CurrentModel);
+
+        await vm.StopMeetingCommand.ExecuteAsync(null);
+
+        // Rápida usa el mismo modelo que el directo: sin recarga
+        Assert.Equal(ModelSize.Qwen3_06B, transcriber.CurrentModel);
+    }
+
+    [Fact]
+    public async Task TwoPass_DownloadedWhisperModelCanBeTheFinalModel()
+    {
+        var (vm, transcriber, repo) = CreateViewModel();
+
+        // Cualquier modelo descargado se puede elegir para la transcripción final, también Whisper
+        vm.FinalTranscriptionModel = ModelSize.LargeV3Turbo;
+
+        await vm.StartMeetingCommand.ExecuteAsync(null);
+        Assert.Equal(ModelSize.Qwen3_06B, transcriber.CurrentModel);
+
+        await vm.StopMeetingCommand.ExecuteAsync(null);
+
+        Assert.Equal(ModelSize.LargeV3Turbo, transcriber.CurrentModel);
+    }
+
+    [Fact]
+    public void FinalModelOptions_OfferQwenAndEveryDownloadedWhisper()
+    {
+        var modelManager = new DummyModelManager();
+        modelManager.DownloadedModels.Remove(ModelSize.Tiny);
+        modelManager.DownloadedModels.Remove(ModelSize.Medium);
+        var (vm, _, _) = CreateViewModel(modelManager);
+
+        var picker = vm.SettingsFinalPicker;
+        var offered = picker.Options.Select(o => o.Model).ToList();
+        Assert.Equal(
+            new[] { ModelSize.Qwen3_17B, ModelSize.LargeV3Turbo, ModelSize.Qwen3_06B, ModelSize.Small, ModelSize.Base },
+            offered);
+
+        // Elegir una opción del desplegable cambia el ajuste
+        picker.SelectedOption = picker.Options.Single(o => o.Model == ModelSize.Small);
+        Assert.Equal(ModelSize.Small, vm.FinalTranscriptionModel);
+        Assert.Equal(ModelSize.Small, picker.SelectedModel);
+
+        // Al descargar otro Whisper aparece en el selector y la selección se mantiene
+        modelManager.DownloadedModels.Add(ModelSize.Medium);
+        vm.RefreshModelCatalog();
+        Assert.Contains(picker.Options, o => o.Model == ModelSize.Medium);
+        Assert.Equal(ModelSize.Small, picker.SelectedModel);
+        Assert.Contains(picker.SelectedOption!, picker.Options);
+    }
+
+    [Fact]
+    public void LiveModelPicker_OffersOnlyLightModels()
+    {
+        var (vm, _, _) = CreateViewModel();
+
+        var offered = vm.SettingsLivePicker.Options.Select(o => o.Model).ToList();
+
+        // Parakeet y Qwen3 0.6B siempre; los Whisper ligeros si están descargados; nunca los pesados
+        Assert.Equal(
+            new[] { ModelSize.ParakeetTdtV3, ModelSize.Qwen3_06B, ModelSize.Tiny, ModelSize.Base, ModelSize.Small },
+            offered);
+        Assert.True(vm.SettingsLivePicker.Options.Single(o => o.Model == ModelSize.ParakeetTdtV3).IsNotInstalled);
+
+        // Sin elección, el predeterminado es el más rápido instalado
+        Assert.Null(vm.LiveTranscriptionModel);
+        Assert.Equal(ModelSize.Qwen3_06B, vm.SettingsLivePicker.SelectedModel);
+        Assert.Equal(ModelSize.Qwen3_06B, vm.MeetingLivePicker.SelectedModel);
+    }
+
+    [Fact]
+    public async Task ChosenLiveModel_IsUsedForTheLivePass()
+    {
+        var (vm, transcriber, _) = CreateViewModel();
+
+        vm.SettingsLivePicker.SelectedOption = vm.SettingsLivePicker.Options.Single(o => o.Model == ModelSize.Base);
+        Assert.Equal(ModelSize.Base, vm.LiveTranscriptionModel);
+        vm.FinalTranscriptionModel = ModelSize.Qwen3_17B;
+
         await vm.StartMeetingCommand.ExecuteAsync(null);
         Assert.Equal(ModelSize.Base, transcriber.CurrentModel);
 
-        // Detener reunión
         await vm.StopMeetingCommand.ExecuteAsync(null);
+        Assert.Equal(ModelSize.Qwen3_17B, transcriber.CurrentModel);
+    }
 
-        // El transcriptor debe seguir en Base (sin recarga)
+    [Fact]
+    public async Task MeetingModels_StartFromDefaults_AndDoNotChangeThem()
+    {
+        var (vm, transcriber, _) = CreateViewModel();
+        vm.LiveTranscriptionModel = ModelSize.Tiny;
+        vm.FinalTranscriptionModel = ModelSize.Qwen3_17B;
+
+        // La reunión que se prepara parte de los predeterminados de Ajustes
+        Assert.Equal(ModelSize.Tiny, vm.MeetingLivePicker.SelectedModel);
+        Assert.Equal(ModelSize.Qwen3_17B, vm.MeetingFinalPicker.SelectedModel);
+
+        // Cambiarlos para esta reunión no toca los predeterminados
+        vm.MeetingLivePicker.SelectedOption = vm.MeetingLivePicker.Options.Single(o => o.Model == ModelSize.Base);
+        vm.MeetingFinalPicker.SelectedOption = vm.MeetingFinalPicker.Options.Single(o => o.Model == ModelSize.LargeV3Turbo);
+        Assert.Equal(ModelSize.Tiny, vm.LiveTranscriptionModel);
+        Assert.Equal(ModelSize.Qwen3_17B, vm.FinalTranscriptionModel);
+        Assert.Equal(ModelSize.Tiny, vm.SettingsLivePicker.SelectedModel);
+        Assert.Equal(ModelSize.Qwen3_17B, vm.SettingsFinalPicker.SelectedModel);
+
+        await vm.StartMeetingCommand.ExecuteAsync(null);
         Assert.Equal(ModelSize.Base, transcriber.CurrentModel);
+        await vm.StopMeetingCommand.ExecuteAsync(null);
+        Assert.Equal(ModelSize.LargeV3Turbo, transcriber.CurrentModel);
+
+        // Una reunión nueva vuelve a los predeterminados
+        vm.CreateNewMeetingCommand.Execute(null);
+        Assert.Null(vm.MeetingLiveModel);
+        Assert.Null(vm.MeetingFinalModel);
+        Assert.Equal(ModelSize.Tiny, vm.MeetingLivePicker.SelectedModel);
+        Assert.Equal(ModelSize.Qwen3_17B, vm.MeetingFinalPicker.SelectedModel);
+    }
+
+    [Fact]
+    public void ChangingDefaults_UpdatesAMeetingThatKeepsThem_ButNotOneChangedByHand()
+    {
+        var (vm, _, _) = CreateViewModel();
+        vm.FinalTranscriptionModel = ModelSize.Qwen3_17B;
+
+        vm.FinalTranscriptionModel = ModelSize.Qwen3_06B;
+        Assert.Equal(ModelSize.Qwen3_06B, vm.MeetingFinalPicker.SelectedModel);
+
+        vm.MeetingFinalModel = ModelSize.Medium;
+        vm.FinalTranscriptionModel = ModelSize.Qwen3_17B;
+        Assert.Equal(ModelSize.Medium, vm.MeetingFinalPicker.SelectedModel);
+    }
+
+    [Fact]
+    public async Task MissingChosenLiveModel_FallsBackToTheFastestInstalled()
+    {
+        var modelManager = new DummyModelManager();
+        modelManager.DownloadedModels.Remove(ModelSize.Tiny);
+        var (vm, transcriber, _) = CreateViewModel(modelManager);
+        vm.LiveTranscriptionModel = ModelSize.Tiny;
+
+        await vm.StartMeetingCommand.ExecuteAsync(null);
+
+        Assert.Equal(ModelSize.Qwen3_06B, transcriber.CurrentModel);
     }
 
     [Fact]

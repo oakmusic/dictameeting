@@ -25,14 +25,16 @@ public class RecordingNoticeAndPrivacySettingsTests
         }
     }
 
-    private (MainViewModel Vm, UserSettingsService SettingsService, string TempFile, MockTranscriptionService Transcriber) CreateTestContext(bool seedHasSeen = false, bool seedShowNotice = true)
+    private (MainViewModel Vm, UserSettingsService SettingsService, string TempFile, MockTranscriptionService Transcriber) CreateTestContext(bool seedHasSeen = false, bool seedShowNotice = true, string? seedThemeMode = null, bool seedLegacyDark = false)
     {
         var tempFile = Path.Combine(Path.GetTempPath(), $"dictameeting_notice_test_{Guid.NewGuid():N}.json");
         var settingsService = new UserSettingsService(tempFile);
         settingsService.SaveSettings(new UserSettings
         {
             ShowRecordingNotice = seedShowNotice,
-            HasSeenRecordingNotice = seedHasSeen
+            HasSeenRecordingNotice = seedHasSeen,
+            ThemeMode = seedThemeMode,
+            IsDarkMode = seedLegacyDark
         });
 
         var repo = new TwoPassModelSelectionTests.DummyMeetingRepository();
@@ -353,23 +355,19 @@ public class RecordingNoticeAndPrivacySettingsTests
         var (vm, _, tempFile, _) = CreateTestContext();
         try
         {
-            // Initial modals closed
-            Assert.False(vm.IsGlobalSettingsModalOpen);
-            Assert.False(vm.IsPrivacySettingsModalOpen);
+            // Ajustes es una página: al abrir la sección Privacidad se llega desde Ajustes y se vuelve a la página anterior
+            Assert.False(vm.IsSettingsPage);
 
-            // Open Global Settings
             vm.OpenGlobalSettingsCommand.Execute(null);
-            Assert.True(vm.IsGlobalSettingsModalOpen);
+            Assert.True(vm.IsSettingsPage);
+            Assert.Equal(MainViewModel.SettingsSectionGeneral, vm.SettingsSection);
 
-            // Navigate to Privacy Settings from Global Settings
-            vm.OpenPrivacySettingsFromSettingsCommand.Execute(null);
-            Assert.False(vm.IsGlobalSettingsModalOpen);
-            Assert.True(vm.IsPrivacySettingsModalOpen);
+            vm.SelectSettingsSectionCommand.Execute(MainViewModel.SettingsSectionPrivacy);
+            Assert.True(vm.IsSettingsPage);
+            Assert.Equal(MainViewModel.SettingsSectionPrivacy, vm.SettingsSection);
 
-            // Close Privacy Settings -> returns to Global Settings
-            vm.ClosePrivacySettingsModalCommand.Execute(null);
-            Assert.False(vm.IsPrivacySettingsModalOpen);
-            Assert.True(vm.IsGlobalSettingsModalOpen);
+            vm.CloseSettingsCommand.Execute(null);
+            Assert.False(vm.IsSettingsPage);
 
             // Provider summary reflects current AI provider
             Assert.Equal("OpenRouter", vm.PrivacyAiProviderSummary);
@@ -379,6 +377,239 @@ public class RecordingNoticeAndPrivacySettingsTests
 
             vm.SelectedAiConfigProvider = "OpenRouter";
             Assert.Equal("OpenRouter", vm.PrivacyAiProviderSummary);
+        }
+        finally
+        {
+            SafeDelete(tempFile);
+        }
+    }
+
+    [Fact]
+    public void SettingsPage_OpensOnGeneral_SectionsSwitch_AndCloseReturnsToPreviousPage()
+    {
+        var (vm, _, tempFile, _) = CreateTestContext();
+        try
+        {
+            vm.SelectedNavigationTab = MainViewModel.HomePageTab;
+
+            vm.OpenGlobalSettingsCommand.Execute(null);
+            Assert.Equal(MainViewModel.SettingsPageTab, vm.SelectedNavigationTab);
+            Assert.Equal(MainViewModel.SettingsSectionGeneral, vm.SettingsSection);
+
+            foreach (var section in new[]
+            {
+                MainViewModel.SettingsSectionRecording, MainViewModel.SettingsSectionTranscription,
+                MainViewModel.SettingsSectionAi, MainViewModel.SettingsSectionVocabulary,
+                MainViewModel.SettingsSectionPrivacy, MainViewModel.SettingsSectionAbout
+            })
+            {
+                vm.SelectSettingsSectionCommand.Execute(section.ToString());
+                Assert.Equal(section, vm.SettingsSection);
+                Assert.True(vm.IsSettingsPage);
+            }
+
+            // Un índice fuera de rango se acota a una sección válida
+            vm.SelectSettingsSectionCommand.Execute(99);
+            Assert.Equal(MainViewModel.SettingsSectionAbout, vm.SettingsSection);
+
+            vm.CloseSettingsCommand.Execute(null);
+            Assert.Equal(MainViewModel.HomePageTab, vm.SelectedNavigationTab);
+            Assert.False(vm.IsSettingsPage);
+
+            // Desde la página de la reunión, «Volver» regresa a ella
+            vm.SelectedNavigationTab = MainViewModel.MeetingPageTab;
+            vm.OpenGlobalSettingsCommand.Execute(null);
+            vm.CloseSettingsCommand.Execute(null);
+            Assert.Equal(MainViewModel.MeetingPageTab, vm.SelectedNavigationTab);
+        }
+        finally
+        {
+            SafeDelete(tempFile);
+        }
+    }
+
+    [Fact]
+    public void ThemeMode_DefaultsToSystem_PersistsChoice_AndKeepsDarkModeInSync()
+    {
+        var (vm, settingsService, tempFile, _) = CreateTestContext();
+        try
+        {
+            Assert.True(vm.ThemeIsSystem);
+
+            vm.SelectThemeCommand.Execute("Dark");
+            Assert.True(vm.ThemeIsDark);
+            Assert.True(vm.IsDarkMode);
+            Assert.Equal("Dark", settingsService.LoadSettings().ThemeMode);
+
+            vm.SelectThemeCommand.Execute("Light");
+            Assert.True(vm.ThemeIsLight);
+            Assert.False(vm.IsDarkMode);
+            Assert.Equal("Light", settingsService.LoadSettings().ThemeMode);
+
+            vm.ToggleThemeCommand.Execute(null);
+            Assert.True(vm.ThemeIsDark);
+
+            vm.SelectThemeCommand.Execute("System");
+            Assert.True(vm.ThemeIsSystem);
+            Assert.Equal(DictaMeeting.App.Services.ThemeManager.Resolve(DictaMeeting.App.Services.ThemeMode.System), vm.IsDarkMode);
+            Assert.Equal("System", settingsService.LoadSettings().ThemeMode);
+        }
+        finally
+        {
+            DictaMeeting.App.Services.ThemeManager.SetMode(DictaMeeting.App.Services.ThemeMode.Light);
+            SafeDelete(tempFile);
+        }
+    }
+
+    [Fact]
+    public void ThemeMode_SavedValueIsRestored_AndLegacyDarkFlagMapsToDark()
+    {
+        // Se comprueba una VM cada vez: el tema es un estado global de la aplicación (una sola ventana).
+        var files = new List<string>();
+        try
+        {
+            var (vmSaved, _, fileSaved, _) = CreateTestContext(seedThemeMode: "Light", seedLegacyDark: true);
+            files.Add(fileSaved);
+            Assert.True(vmSaved.ThemeIsLight);
+            Assert.False(vmSaved.IsDarkMode);
+
+            // Ajustes anteriores a la opción «Sistema»: quien tenía el modo oscuro lo conserva
+            var (vmLegacy, _, fileLegacy, _) = CreateTestContext(seedThemeMode: null, seedLegacyDark: true);
+            files.Add(fileLegacy);
+            Assert.True(vmLegacy.ThemeIsDark);
+            Assert.True(vmLegacy.IsDarkMode);
+
+            var (vmDefault, _, fileDefault, _) = CreateTestContext();
+            files.Add(fileDefault);
+            Assert.True(vmDefault.ThemeIsSystem);
+        }
+        finally
+        {
+            DictaMeeting.App.Services.ThemeManager.SetMode(DictaMeeting.App.Services.ThemeMode.Light);
+            foreach (var f in files) SafeDelete(f);
+        }
+    }
+
+    // ---------------------------------------------------------------- Avisos (Fase 2 · paso 7)
+
+    [Fact]
+    public void Banner_ShowDetailsAndDismiss_WorkWithoutAnyMessageBox()
+    {
+        var (vm, _, tempFile, _) = CreateTestContext();
+        try
+        {
+            Assert.False(vm.HasBanner);
+
+            vm.ShowBanner(NoticeSeverity.Error, "No se pudo importar el audio.", "System.IO.IOException: detalle técnico");
+            Assert.True(vm.HasBanner);
+            Assert.True(vm.Banner!.IsError);
+            Assert.True(vm.Banner.HasDetails);
+            Assert.False(vm.Banner.HasAction);
+            Assert.False(vm.IsBannerDetailsVisible);
+
+            vm.ToggleBannerDetailsCommand.Execute(null);
+            Assert.True(vm.IsBannerDetailsVisible);
+
+            // Un aviso nuevo sustituye al anterior y vuelve a ocultar los detalles
+            vm.ShowBanner(NoticeSeverity.Warning, "Otro aviso");
+            Assert.True(vm.Banner!.IsWarning);
+            Assert.False(vm.Banner.HasDetails);
+            Assert.False(vm.IsBannerDetailsVisible);
+
+            vm.DismissBannerCommand.Execute(null);
+            Assert.False(vm.HasBanner);
+        }
+        finally
+        {
+            SafeDelete(tempFile);
+        }
+    }
+
+    [Fact]
+    public void Banner_Action_RunsOnceAndClosesTheBanner()
+    {
+        var (vm, _, tempFile, _) = CreateTestContext();
+        try
+        {
+            var runs = 0;
+            vm.ShowBanner(NoticeSeverity.Warning, "Hay una reunión en curso.", actionLabel: "Ir a la reunión", action: () => runs++);
+            Assert.True(vm.Banner!.HasAction);
+
+            vm.RunBannerActionCommand.Execute(null);
+            Assert.Equal(1, runs);
+            Assert.False(vm.HasBanner);
+
+            // Sin aviso, ejecutar la acción no hace nada
+            vm.RunBannerActionCommand.Execute(null);
+            Assert.Equal(1, runs);
+        }
+        finally
+        {
+            SafeDelete(tempFile);
+        }
+    }
+
+    [Fact]
+    public void Toast_ShowsAndCanBeDismissed()
+    {
+        var (vm, _, tempFile, _) = CreateTestContext();
+        try
+        {
+            Assert.False(vm.HasToast);
+
+            vm.ShowToast("Acta copiada al portapapeles.");
+            Assert.True(vm.HasToast);
+            Assert.Equal("Acta copiada al portapapeles.", vm.ToastMessage);
+
+            vm.DismissToastCommand.Execute(null);
+            Assert.False(vm.HasToast);
+        }
+        finally
+        {
+            SafeDelete(tempFile);
+        }
+    }
+
+    [Fact]
+    public void ImportAudio_WhileRecording_ShowsBannerWithGoToMeetingAction_InsteadOfModal()
+    {
+        var (vm, _, tempFile, _) = CreateTestContext();
+        try
+        {
+            vm.SelectedNavigationTab = MainViewModel.HomePageTab;
+            vm.CurrentState = MeetingState.Recording;
+
+            vm.OpenImportAudioModalCommand.Execute(null);
+
+            Assert.False(vm.IsImportAudioModalOpen);
+            Assert.True(vm.HasBanner);
+            Assert.True(vm.Banner!.IsWarning);
+            Assert.True(vm.Banner.HasAction);
+
+            // La acción del aviso lleva a la reunión en curso
+            vm.RunBannerActionCommand.Execute(null);
+            Assert.Equal(MainViewModel.MeetingPageTab, vm.SelectedNavigationTab);
+        }
+        finally
+        {
+            SafeDelete(tempFile);
+        }
+    }
+
+    [Fact]
+    public void ConfirmHandler_DefaultsToCancel_AndCanBeReplaced()
+    {
+        var (vm, _, tempFile, _) = CreateTestContext();
+        try
+        {
+            var request = new ConfirmRequest("Título", "Mensaje", "Eliminar", "Cancelar", Destructive: true);
+            Assert.Equal(ConfirmResult.Cancel, vm.ConfirmHandler(request));
+
+            ConfirmRequest? seen = null;
+            vm.ConfirmHandler = r => { seen = r; return ConfirmResult.Confirm; };
+            Assert.Equal(ConfirmResult.Confirm, vm.ConfirmHandler(request));
+            Assert.Equal("Eliminar", seen!.ConfirmText);
+            Assert.True(seen.Destructive);
         }
         finally
         {

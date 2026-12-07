@@ -1,0 +1,162 @@
+<UserControl x:Class="DictaMeeting.App.Views.PrivacyOverlay"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:vm="clr-namespace:DictaMeeting.App.ViewModels"
+             xmlns:behaviors="clr-namespace:DictaMeeting.App.Behaviors"
+             xmlns:controls="clr-namespace:DictaMeeting.App.Controls"
+             xmlns:enums="clr-namespace:DictaMeeting.Meetings.Enums;assembly=DictaMeeting.Meetings"
+             xmlns:loc="clr-namespace:DictaMeeting.App.Markup"
+             xmlns:md="clr-namespace:Markdig.Wpf;assembly=Markdig.Wpf"
+             mc:Ignorable="d">
+    <!-- ============================================================= -->
+    <!-- 4c. MODAL OVERLAY: PRIVACIDAD Y GRABACIÓN                     -->
+    <!-- ============================================================= -->
+    <Grid>
+        <Border Padding="0">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <!-- Header -->
+                    <RowDefinition Height="Auto" />
+                    <!-- Subtitle -->
+                    <RowDefinition Height="Auto" />
+                    <!-- Body -->
+                    <RowDefinition Height="*" />
+                    <!-- Footer -->
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Header -->
+                <Grid Grid.Row="0" Margin="0,0,0,6">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Path Data="{StaticResource GeoShield}" Fill="{DynamicResource AccentPrimaryBrush}" Width="18" Height="18" Stretch="Uniform" Margin="0,0,10,0" VerticalAlignment="Center" />
+                        <TextBlock Text="{loc:Loc Privacy_Title}" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- Subtitle -->
+                <TextBlock Grid.Row="1" Text="{loc:Loc Settings_Card_Privacy_Subtitle}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,16" />
+
+                <!-- Body Content -->
+                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <!-- Card 1: Opción de Recordatorio previo -->
+                        <Border Style="{StaticResource SubCardPanel}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <CheckBox IsChecked="{Binding ShowRecordingNotice}" Content="{loc:Loc Privacy_Notice_Toggle}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6" />
+                                <TextBlock Text="{loc:Loc Notice_Reminder}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="24,0,0,0" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Card 2: Estado del flujo de datos y procesamiento -->
+                        <Border Style="{StaticResource SubCardPanel}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="{loc:Loc Privacy_Section_Storage}" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,12" />
+
+                                <!-- Audio -->
+                                <Border Background="{DynamicResource CardItemBgBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,8">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="{loc:Loc Privacy_Item_Recording}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,3" />
+                                            <TextBlock Text="{loc:Loc Privacy_Storage_Audio}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <Border Grid.Column="1" Background="{DynamicResource AccentLightBrush}" CornerRadius="6" Padding="8,4" VerticalAlignment="Center">
+                                            <TextBlock Text="{loc:Loc Privacy_Storage_Local_Badge}" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource AccentPrimaryBrush}" />
+                                        </Border>
+                                    </Grid>
+                                </Border>
+
+                                <!-- Transcripción -->
+                                <Border Background="{DynamicResource CardItemBgBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,8">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="{loc:Loc Privacy_Item_Transcript}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,3" />
+                                            <TextBlock Text="{loc:Loc Privacy_Storage_Transcript}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <Border Grid.Column="1" Background="{DynamicResource AccentLightBrush}" CornerRadius="6" Padding="8,4" VerticalAlignment="Center">
+                                            <TextBlock Text="{loc:Loc Privacy_Storage_Local_Badge}" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource AccentPrimaryBrush}" />
+                                        </Border>
+                                    </Grid>
+                                </Border>
+
+                                <!-- Diarización -->
+                                <Border Background="{DynamicResource CardItemBgBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,8">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="{loc:Loc Privacy_Item_Diarization}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,3" />
+                                            <TextBlock Text="{loc:Loc Privacy_Storage_Diarization}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <Border Grid.Column="1" Background="{DynamicResource AccentLightBrush}" CornerRadius="6" Padding="8,4" VerticalAlignment="Center">
+                                            <TextBlock Text="{loc:Loc Privacy_Storage_Local_Badge}" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource AccentPrimaryBrush}" />
+                                        </Border>
+                                    </Grid>
+                                </Border>
+
+                                <!-- Capturas de pantalla -->
+                                <Border Background="{DynamicResource CardItemBgBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,8">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="{loc:Loc Privacy_Item_Screenshots}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,3" />
+                                            <TextBlock Text="{loc:Loc Privacy_Storage_Screenshots}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <Border Grid.Column="1" Background="{DynamicResource AccentLightBrush}" CornerRadius="6" Padding="8,4" VerticalAlignment="Center">
+                                            <TextBlock Text="{loc:Loc Privacy_Storage_Local_Badge}" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource AccentPrimaryBrush}" />
+                                        </Border>
+                                    </Grid>
+                                </Border>
+
+                                <!-- Generación de Acta -->
+                                <Border Background="{DynamicResource CardItemBgBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8" Padding="12">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="{loc:Loc Privacy_Item_Minutes}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,3" />
+                                            <TextBlock Text="{loc:Loc Privacy_Storage_Ai}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,10,6" />
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="{loc:Loc Privacy_Storage_AiProvider_Label}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                                                <TextBlock Text="{Binding PrivacyAiProviderSummary}" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                        <Border Grid.Column="1" Background="#FEF3C7" CornerRadius="6" Padding="8,4" VerticalAlignment="Center">
+                                            <TextBlock Text="{loc:Loc Privacy_Storage_Provider_Badge}" FontSize="11.5" FontWeight="Bold" Foreground="#B45309" />
+                                        </Border>
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Nota de Responsabilidad -->
+                        <Border Background="{DynamicResource CardItemBgBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,6">
+                            <TextBlock Text="{loc:Loc Privacy_Disclaimer}"
+                                       FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" LineHeight="17" />
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- Footer -->
+                <Grid Grid.Row="3" Margin="0,16,0,0">
+                </Grid>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

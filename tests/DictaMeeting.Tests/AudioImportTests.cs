@@ -451,7 +451,7 @@ public class AudioImportTests : IDisposable
 
         // Assert
         Assert.False(vm.IsImportAudioModalOpen);
-        Assert.Equal(1, vm.SelectedNavigationTab); // Navega al Historial
+        Assert.Equal(MainViewModel.MeetingPageTab, vm.SelectedNavigationTab); // Fase 2: navega a la nueva reunión
         Assert.Single(vm.SavedMeetings);
         Assert.NotNull(vm.SelectedHistoricalMeeting);
         Assert.Equal("Comite_Direccion", vm.SelectedHistoricalMeeting.Title);

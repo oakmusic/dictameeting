@@ -22,6 +22,7 @@ Welcome to the **DictaMeeting User Guide**, the native Windows desktop applicati
    - [Speaker Diarization and In-Place Renaming](#speaker-diarization-and-in-place-renaming)
    - [Real-Time Running Summary Cards](#real-time-running-summary-cards)
    - [Quick Mute](#quick-mute)
+   - [Window Screenshots](#window-screenshots)
 4. [Stopping and Post-Meeting Processing](#4-stopping-and-post-meeting-processing)
    - [Stopping the Meeting](#stopping-the-meeting)
    - [High-Fidelity Offline Processing](#high-fidelity-offline-processing)
@@ -52,11 +53,11 @@ Welcome to the **DictaMeeting User Guide**, the native Windows desktop applicati
 
 DictaMeeting is distributed in two editions for Windows x64:
 
-- **Official Setup (`DictaMeeting-v1.6.0-Setup.exe`)**:
+- **Official Setup (`DictaMeeting-v2.0-Setup.exe`)**:
   - Requires no administrator privileges (installs cleanly into the current user's profile).
   - Creates Start Menu and Desktop shortcuts.
   - Offers a clean uninstaller accessible via Windows *Settings > Apps*.
-- **Portable Package (`DictaMeeting-v1.6.0-win-x64-portable.zip`)**:
+- **Portable Package (`DictaMeeting-v2.0-win-x64-portable.zip`)**:
   - Zero-install required.
   - Extract the ZIP archive to any directory or portable drive and double-click `DictaMeeting.exe`.
 
@@ -144,6 +145,25 @@ When embedded live summarization is enabled (with the Qwen 2.5 1.5B model downlo
 
 Click the microphone icon in the header to mute your local input without interrupting the capture of remote participants.
 
+### Window Screenshots
+
+Optional feature, **off by default**, to keep the shared content (slides, documents) alongside the recording.
+
+1. Open **Recording settings** (sliders button next to *Start*) and, in the **Screenshots** card, enable *Save screenshots of a window while recording*.
+2. Choose the window in **Window to capture** (list of open windows with their icon; press **Refresh** if you just opened the meeting). You can change it or press **Remove** at any time, including during recording.
+3. Optionally adjust:
+   - **Frequency**: every 30 s, every minute (recommended) or every 2 minutes.
+   - **Sensitivity**: share of the compared area that must change to save a new screenshot (high 2%, medium 4%, low 8%).
+   - **Compared area**: ignored margins (5% left, 20% right, 12% top and bottom by default), where participant cameras, control bars or the clock usually appear. The schematic view shows the resulting area.
+
+How it works:
+- Only the chosen window is captured —never the full desktop—, even when covered by other windows. The cursor is not included.
+- The first screenshot of each recording is always saved; afterwards each new image is compared with the **last saved one** and saved only if the change exceeds the chosen sensitivity, e.g. one image per slide.
+- The status appears under the meeting title: captured window and number of saved screenshots. If the window is **minimized**, screenshots pause and resume automatically when restored; if it is **closed**, this is shown and audio recording continues normally. If **less than 500 MB is free** on the disk, screenshots pause (shown in orange in the indicator) to leave the space for the audio, and resume automatically once space is freed.
+- Nothing is captured outside the recording period. On Windows 10 the system may briefly show a yellow border around the window at each capture.
+
+> Just as with audio, let participants know that screenshots are being saved.
+
 ---
 
 ## 4. Stopping and Post-Meeting Processing
@@ -181,19 +201,22 @@ DictaMeeting can turn the full transcript into **structured executive minutes**:
 
 ### AI Provider Setup (OpenRouter or Custom Endpoint)
 
-Navigate to **Settings > Artificial Intelligence**:
+Go to **Settings › AI minutes** and choose the provider you want to set up:
 - **Option A: OpenRouter AI**:
-  - Enter your OpenRouter API Key (`sk-or-...`).
-  - Choose a model: *Claude 3.5 Sonnet* (recommended), *GPT-4o*, *Gemini 2.0 Flash*, *Llama 3.3 70B*, *DeepSeek V3*, or enter a custom identifier.
+  - Enter your OpenRouter API Key (`sk-or-...`) and click **Save key**.
+  - Under **Models**, add the models you want to use by typing the identifier shown on each model's page at openrouter.ai (for example `anthropic/claude-sonnet-5.5` or `openai/gpt-6.2-sol`) and click **Add** or press Enter.
+  - Every model in the list can be **Edited** or **Removed**.
   - The API key is encrypted using **Windows DPAPI** (`ProtectedData.Protect`). Only your Windows user account can decrypt it.
 - **Option B: Custom OpenAI-Compatible Server**:
-  - Toggle the Custom Server switch.
   - Enter your endpoint URL: e.g. `http://localhost:11434/v1` (Ollama), `http://localhost:1234/v1` (LM Studio), or your enterprise LiteLLM / vLLM gateway.
-  - Enter the model identifier (e.g. `llama3.3`, `qwen2.5-72b`).
+  - Under **Models**, add one or more models using the names your server offers (e.g. `qwen3.8-27b`, `llama-4`). They can also be edited and removed.
+  - **Test connection** uses the model selected in the list (or the first one if none is selected).
 
 ### Detail Levels and Optional Sections
 
 Click **[ Generate Minutes ]** on any completed meeting to customize:
+- **Server**: OpenRouter or Custom server.
+- **Model**: one of the models you added in Settings for that server. The app remembers the last model chosen for each server.
 - **Language**: English or Spanish.
 - **Detail Level**:
   - *Brief*: 1-page summary of key highlights and decisions.
@@ -211,7 +234,9 @@ Click **[ Generate Minutes ]** on any completed meeting to customize:
 Generated minutes are displayed in an integrated editor:
 - Edit text directly to add notes or adjust phrasing.
 - Click **[ Copy ]** to copy the formatted Markdown to your clipboard.
-- The document is automatically saved as `acta.md` in the meeting folder.
+- The minutes are saved automatically in three formats in the meeting folder: `acta.md` (Markdown), `acta.docx` (Word) and `acta.pdf`. Word and PDF keep the formatting: headings, bold, italics, lists, quotes, tables, links and separators. Every version of the minutes also has its three files in the `actas/` subfolder, and editing a version updates all three.
+- The **[ Save ]** button saves a copy wherever you choose, as Word, PDF or Markdown.
+- To read the minutes with more room, press the arrows button (⟷) in the side panel header: the panel widens until the transcript reaches its minimum width. Press it again to restore the previous width. You can also drag the splitter up to the same limit.
 
 ---
 
@@ -249,7 +274,14 @@ Meetings/
     ├── transcript.md      # Clean Markdown transcript
     ├── transcript.txt     # Plaintext transcript
     ├── audio.mp3          # Compressed audio recording
-    └── acta.md            # AI-generated minutes (if requested)
+    ├── acta.md            # AI-generated minutes (if requested)
+    ├── acta.docx          # The same minutes in Word
+    ├── acta.pdf           # The same minutes in PDF
+    ├── actas/             # Every version of the minutes (.md, .docx and .pdf of each)
+    └── capturas/          # Window screenshots (if enabled)
+        ├── 00-00-03_captura_001_2026-10-01_10-00-03.jpg
+        ├── 00-12-30_captura_002_2026-10-01_10-12-30.jpg
+        └── index.json     # File, relative and absolute time, change % of each screenshot
 ```
 
 ---

@@ -41,6 +41,56 @@ public class AudioRecordingTests : IDisposable
         Assert.True(fileInfo.Length > 0, "El archivo de audio generado no debe estar vacío.");
     }
 
+    [Fact]
+    public async Task StopRecording_WhenEncodingAndFallbackCopyFail_KeepsTemporaryAudio()
+    {
+        using var recorder = new AudioRecordingService();
+        var meetingDir = Path.Combine(_testOutputDir, "reunion");
+        var destinationPath = Path.Combine(meetingDir, "audio.mp3");
+
+        recorder.StartRecording(destinationPath);
+        recorder.WriteChunk(new float[16000]);
+
+        // La carpeta de destino desaparece: fallan tanto la codificación como la copia de respaldo
+        Directory.Delete(meetingDir, recursive: true);
+
+        var finalPath = await recorder.StopRecordingAsync();
+
+        Assert.True(File.Exists(finalPath), $"El audio debe conservarse en '{finalPath}'.");
+        Assert.True(new FileInfo(finalPath).Length > 44, "El audio conservado debe contener las muestras grabadas.");
+        File.Delete(finalPath);
+    }
+
+    [Fact]
+    public void AbortRecording_AfterFailedStart_AllowsStartingANewRecording()
+    {
+        using var recorder = new AudioRecordingService();
+        var destinationPath = Path.Combine(_testOutputDir, "audio.mp3");
+
+        recorder.StartRecording(destinationPath);
+        recorder.AbortRecording();
+
+        Assert.False(recorder.IsRecording);
+        recorder.StartRecording(destinationPath);
+        Assert.True(recorder.IsRecording);
+        recorder.AbortRecording();
+    }
+
+    [Fact]
+    public void Dispose_WhileRecording_MovesAudioToMeetingFolder()
+    {
+        var destinationPath = Path.Combine(_testOutputDir, "reunion", "audio.mp3");
+        var recorder = new AudioRecordingService();
+        recorder.StartRecording(destinationPath);
+        recorder.WriteChunk(new float[16000]);
+
+        recorder.Dispose();
+
+        var preserved = Path.ChangeExtension(destinationPath, ".wav");
+        Assert.True(File.Exists(preserved), "El audio de una grabación interrumpida debe quedar en la carpeta de la reunión.");
+        Assert.True(new FileInfo(preserved).Length > 44);
+    }
+
     public void Dispose()
     {
         try

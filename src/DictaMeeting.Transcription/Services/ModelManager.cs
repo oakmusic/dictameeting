@@ -7,6 +7,16 @@ namespace DictaMeeting.Transcription.Services;
 
 public class ModelManager : IModelManager
 {
+    private static readonly IReadOnlyDictionary<string, long> Qwen06ExpectedFiles = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["conv_frontend.onnx"] = 44_148_281,
+        ["encoder.int8.onnx"] = 182_491_662,
+        ["decoder.int8.onnx"] = 755_914_231,
+        [Path.Combine("tokenizer", "merges.txt")] = 1_671_853,
+        [Path.Combine("tokenizer", "tokenizer_config.json")] = 12_487,
+        [Path.Combine("tokenizer", "vocab.json")] = 2_776_833
+    };
+
     private string _modelsFolder;
     private readonly ILogger<ModelManager>? _logger;
 
@@ -160,7 +170,7 @@ public class ModelManager : IModelManager
                 FamilyName = "Whisper (OpenAI)",
                 Name = "Whisper Tiny",
                 Description = "Ultra rápido para equipos con pocos recursos.",
-                FileSizeBytes = 75 * 1024 * 1024,
+                FileSizeBytes = 77_691_713,
                 LocalPath = Path.Combine(_modelsFolder, "ggml-tiny.bin")
             },
             new()
@@ -170,7 +180,7 @@ public class ModelManager : IModelManager
                 FamilyName = "Whisper (OpenAI)",
                 Name = "Whisper Base",
                 Description = "Equilibrio entre velocidad y precisión en CPU.",
-                FileSizeBytes = 142 * 1024 * 1024,
+                FileSizeBytes = 147_951_465,
                 LocalPath = Path.Combine(_modelsFolder, "ggml-base.bin")
             },
             new()
@@ -180,7 +190,7 @@ public class ModelManager : IModelManager
                 FamilyName = "Whisper (OpenAI)",
                 Name = "Whisper Small",
                 Description = "Alta precisión, especialmente en nombres propios.",
-                FileSizeBytes = 466 * 1024 * 1024,
+                FileSizeBytes = 487_601_967,
                 LocalPath = Path.Combine(_modelsFolder, "ggml-small.bin")
             },
             new()
@@ -190,7 +200,7 @@ public class ModelManager : IModelManager
                 FamilyName = "Whisper (OpenAI)",
                 Name = "Whisper Medium",
                 Description = "Alta precisión para reuniones técnicas complejas.",
-                FileSizeBytes = 1500L * 1024 * 1024,
+                FileSizeBytes = 1_533_763_059,
                 LocalPath = Path.Combine(_modelsFolder, "ggml-medium.bin")
             },
             new()
@@ -200,8 +210,32 @@ public class ModelManager : IModelManager
                 FamilyName = "Whisper (OpenAI)",
                 Name = "Whisper Large-v3 Turbo",
                 Description = "Máxima calidad de transcripción.",
-                FileSizeBytes = 1600L * 1024 * 1024,
+                FileSizeBytes = 1_624_555_275,
                 LocalPath = Path.Combine(_modelsFolder, "ggml-large-v3-turbo.bin")
+            },
+            new()
+            {
+                Size = ModelSize.ParakeetTdtV3,
+                Engine = ModelEngineType.Parakeet,
+                FamilyName = "Parakeet (NVIDIA)",
+                Name = "Parakeet TDT 0.6B v3",
+                Description = "Muy rápido en CPU, 25 idiomas europeos. No inventa texto en bucle.",
+                FileSizeBytes = SherpaOfflineModelLayout.Parakeet.InstalledSizeBytes,
+                LocalPath = Path.Combine(_modelsFolder, SherpaOfflineModelLayout.Parakeet.FolderName),
+                DownloadUrl = SherpaOfflineModelLayout.Parakeet.DownloadUrl,
+                IsDirectory = true
+            },
+            new()
+            {
+                Size = ModelSize.CohereTranscribe,
+                Engine = ModelEngineType.Cohere,
+                FamilyName = "Cohere Transcribe",
+                Name = "Cohere Transcribe 2B",
+                Description = "Precisión de referencia en 14 idiomas. Más lento y pesado.",
+                FileSizeBytes = SherpaOfflineModelLayout.Cohere.InstalledSizeBytes,
+                LocalPath = Path.Combine(_modelsFolder, SherpaOfflineModelLayout.Cohere.FolderName),
+                DownloadUrl = SherpaOfflineModelLayout.Cohere.DownloadUrl,
+                IsDirectory = true
             }
         };
 
@@ -224,15 +258,18 @@ public class ModelManager : IModelManager
                 candidateNames.Add("sherpa-onnx-qwen3-asr-1.7B");
                 candidateNames.Add("sherpa-onnx-qwen3-asr-1.7B-int8");
             }
+            else if (SherpaOfflineModelLayout.For(m.Size) is { } offlineLayout)
+            {
+                // Carpeta tal cual sale del paquete de sherpa-onnx, si el usuario lo descomprimió a mano
+                candidateNames.Add(offlineLayout.ArchiveFolderName);
+            }
 
             // 1. Ubicación configurada actual (_modelsFolder)
             string? foundPrimary = null;
             foreach (var cand in candidateNames)
             {
                 string candPath = Path.Combine(_modelsFolder, cand);
-                bool isCandDownloaded = m.IsDirectory
-                    ? IsQwenDirectoryValid(candPath)
-                    : (File.Exists(candPath) && new FileInfo(candPath).Length > 1024 * 1024);
+                bool isCandDownloaded = IsModelPathValid(candPath, m);
 
                 if (isCandDownloaded)
                 {
@@ -254,9 +291,7 @@ public class ModelManager : IModelManager
             if (IsDefaultModelsFolder())
             {
                 string fallbackDefault = Path.Combine(defaultDir, relName);
-                bool isDefaultDownloaded = m.IsDirectory
-                    ? IsQwenDirectoryValid(fallbackDefault)
-                    : (File.Exists(fallbackDefault) && new FileInfo(fallbackDefault).Length > 1024 * 1024);
+                bool isDefaultDownloaded = IsModelPathValid(fallbackDefault, m);
 
                 if (isDefaultDownloaded)
                 {
@@ -266,9 +301,7 @@ public class ModelManager : IModelManager
                 }
 
                 string fallbackBase = Path.Combine(baseDir, relName);
-                bool isBaseDownloaded = m.IsDirectory
-                    ? IsQwenDirectoryValid(fallbackBase)
-                    : (File.Exists(fallbackBase) && new FileInfo(fallbackBase).Length > 1024 * 1024);
+                bool isBaseDownloaded = IsModelPathValid(fallbackBase, m);
 
                 if (isBaseDownloaded)
                 {
@@ -316,25 +349,102 @@ public class ModelManager : IModelManager
             if (Directory.Exists(path))
             {
                 var files = Directory.GetFiles(path, "*", SearchOption.AllDirectories);
-                return files.Length > 0 && !IsQwenDirectoryValid(path);
+                return files.Length > 0 && !IsModelPathValid(path, modelInfo);
             }
         }
         else
         {
             if (File.Exists(path + ".download")) return true;
-            if (File.Exists(path) && new FileInfo(path).Length > 0 && new FileInfo(path).Length <= 1024 * 1024) return true;
+            if (File.Exists(path) && !IsWhisperModelValid(path, modelInfo.FileSizeBytes)) return true;
         }
 
         return false;
     }
 
-    public static bool IsQwenDirectoryValid(string path)
+    /// <summary>Valida la ruta de un modelo según su motor: carpeta Qwen3, carpeta sherpa-onnx o archivo ggml.</summary>
+    private static bool IsModelPathValid(string path, TranscriptionModelInfo model) => model.Engine switch
+    {
+        ModelEngineType.Qwen3 => IsQwenDirectoryValid(path, model.Size, model.DownloadFiles),
+        ModelEngineType.Parakeet or ModelEngineType.Cohere => SherpaOfflineModelLayout.IsDirectoryValid(path, model.Size),
+        _ => IsWhisperModelValid(path, model.FileSizeBytes)
+    };
+
+    public static bool IsQwenDirectoryValid(
+        string path,
+        ModelSize modelSize = ModelSize.Qwen3_06B,
+        IReadOnlyList<ModelFileDownloadInfo>? expectedFiles = null)
     {
         if (!Directory.Exists(path)) return false;
-        bool hasFrontend = File.Exists(Path.Combine(path, "conv_frontend.onnx"));
-        bool hasEncoder = File.Exists(Path.Combine(path, "encoder.int8.onnx")) || File.Exists(Path.Combine(path, "encoder.onnx"));
-        bool hasDecoder = File.Exists(Path.Combine(path, "decoder.int8.onnx")) || File.Exists(Path.Combine(path, "decoder.onnx"));
-        return hasFrontend && hasEncoder && hasDecoder;
+
+        var expected = expectedFiles?.ToDictionary(f => f.RelativePath, f => f.ExpectedSizeBytes, StringComparer.OrdinalIgnoreCase)
+            ?? (modelSize == ModelSize.Qwen3_06B ? Qwen06ExpectedFiles : null);
+        if (expected == null || !expected.ContainsKey("conv_frontend.onnx"))
+        {
+            return false;
+        }
+
+        string tokenizerDir = Path.Combine(path, "tokenizer");
+        string tokenizerBase = Directory.Exists(tokenizerDir) ? tokenizerDir : path;
+        string encoderPath = Path.Combine(path, "encoder.int8.onnx");
+        if (!File.Exists(encoderPath))
+        {
+            encoderPath = Path.Combine(path, "encoder.onnx");
+        }
+
+        string decoderPath = Path.Combine(path, "decoder.int8.onnx");
+        if (!File.Exists(decoderPath))
+        {
+            decoderPath = Path.Combine(path, "decoder.onnx");
+        }
+
+        var requiredFiles = new (string RelativePath, string FilePath)[]
+        {
+            ("conv_frontend.onnx", Path.Combine(path, "conv_frontend.onnx")),
+            ("encoder.int8.onnx", encoderPath),
+            ("decoder.int8.onnx", decoderPath),
+            (Path.Combine("tokenizer", "merges.txt"), Path.Combine(tokenizerBase, "merges.txt")),
+            (Path.Combine("tokenizer", "tokenizer_config.json"), Path.Combine(tokenizerBase, "tokenizer_config.json")),
+            (Path.Combine("tokenizer", "vocab.json"), Path.Combine(tokenizerBase, "vocab.json"))
+        };
+
+        foreach (var requiredFile in requiredFiles)
+        {
+            if (!File.Exists(requiredFile.FilePath) ||
+                !expected.TryGetValue(requiredFile.RelativePath, out long expectedSize))
+            {
+                return false;
+            }
+
+            long minimumSize = (long)(expectedSize * 0.99);
+            if (new FileInfo(requiredFile.FilePath).Length < minimumSize)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsWhisperModelValid(string path, long expectedSizeBytes)
+    {
+        if (!File.Exists(path) || expectedSizeBytes <= 0)
+        {
+            return false;
+        }
+
+        var fileInfo = new FileInfo(path);
+        if (fileInfo.Length < expectedSizeBytes * 0.99)
+        {
+            return false;
+        }
+
+        using var stream = File.OpenRead(path);
+        Span<byte> header = stackalloc byte[4];
+        return stream.Read(header) == header.Length &&
+            header[0] == 0x6C &&
+            header[1] == 0x6D &&
+            header[2] == 0x67 &&
+            header[3] == 0x67;
     }
 
     internal static HttpClient SharedHttpClient = CreateHttpClient();
@@ -379,13 +489,13 @@ public class ModelManager : IModelManager
         string targetPath = Path.Combine(_modelsFolder, Path.GetFileName(modelInfo.LocalPath));
         modelInfo.LocalPath = targetPath;
 
-        if (modelInfo.Engine == ModelEngineType.Qwen3)
+        if (modelInfo.IsDirectory)
         {
             if (modelInfo.DownloadFiles != null && modelInfo.DownloadFiles.Count > 0)
             {
                 return await DownloadQwenFilesModelAsync(modelInfo, progress, cancellationToken);
             }
-            return await DownloadAndExtractQwenModelAsync(modelInfo, progress, cancellationToken);
+            return await DownloadAndExtractArchiveModelAsync(modelInfo, progress, cancellationToken);
         }
 
         var tempPath = targetPath + ".download";
@@ -448,13 +558,20 @@ public class ModelManager : IModelManager
         }
     }
 
-    private async Task<string> DownloadAndExtractQwenModelAsync(
+    /// <summary>
+    /// Descarga un modelo empaquetado en .tar.bz2 (Qwen3 0.6B, Parakeet, Cohere Transcribe) y lo instala.
+    /// El archivo y la extracción temporal van en la propia carpeta de modelos y no en %TEMP%: así basta con
+    /// espacio en la unidad elegida para los modelos (Cohere ocupa 1,7 GB comprimido y 2,7 GB extraído) y
+    /// la instalación final es un movimiento de carpeta, no otra copia.
+    /// </summary>
+    private async Task<string> DownloadAndExtractArchiveModelAsync(
         TranscriptionModelInfo modelInfo,
         IProgress<double>? progress,
         CancellationToken cancellationToken)
     {
-        var tempArchive = Path.Combine(Path.GetTempPath(), $"dictameeting_qwen_{Guid.NewGuid():N}.tar.bz2");
-        var tempExtractDir = Path.Combine(Path.GetTempPath(), $"dictameeting_qwen_extract_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(_modelsFolder);
+        var tempArchive = Path.Combine(_modelsFolder, $".dictameeting_{Guid.NewGuid():N}.tar.bz2.download");
+        var tempExtractDir = Path.Combine(_modelsFolder, $".dictameeting_extract_{Guid.NewGuid():N}");
 
         try
         {
@@ -517,13 +634,32 @@ public class ModelManager : IModelManager
                 sourceDir = subDirs[0];
             }
 
+            // Los audios de ejemplo del paquete no se usan
+            var testWavs = Path.Combine(sourceDir, "test_wavs");
+            if (Directory.Exists(testWavs))
+            {
+                try { Directory.Delete(testWavs, true); } catch { }
+            }
+
             if (Directory.Exists(modelInfo.LocalPath))
             {
                 Directory.Delete(modelInfo.LocalPath, true);
             }
-            Directory.CreateDirectory(modelInfo.LocalPath);
 
-            CopyDirectoryRecursively(sourceDir, modelInfo.LocalPath);
+            try
+            {
+                Directory.Move(sourceDir, modelInfo.LocalPath);
+            }
+            catch (IOException)
+            {
+                Directory.CreateDirectory(modelInfo.LocalPath);
+                CopyDirectoryRecursively(sourceDir, modelInfo.LocalPath);
+            }
+
+            if (!IsModelPathValid(modelInfo.LocalPath, modelInfo))
+            {
+                throw new InvalidOperationException($"La descarga de '{modelInfo.Name}' terminó pero faltan archivos del modelo en {modelInfo.LocalPath}.");
+            }
 
             progress?.Report(1.0);
             _logger?.LogInformation("Modelo '{Name}' instalado con éxito en: {Path}", modelInfo.Name, modelInfo.LocalPath);
@@ -531,7 +667,7 @@ public class ModelManager : IModelManager
         }
         catch (Exception ex)
         {
-            _logger?.LogError(ex, "Error al descargar o extraer el modelo Qwen3 '{Name}'.", modelInfo.Name);
+            _logger?.LogError(ex, "Error al descargar o extraer el modelo '{Name}'.", modelInfo.Name);
             throw;
         }
         finally

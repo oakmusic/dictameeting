@@ -13,7 +13,26 @@ public partial class SpeakerViewModel : ObservableObject
     private string _id = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Initials))]
     private string _displayName = string.Empty;
+
+    /// <summary>Iniciales para el avatar (panel de participantes colapsado).</summary>
+    public string Initials
+    {
+        get
+        {
+            var name = string.IsNullOrWhiteSpace(DisplayName) ? Id : DisplayName;
+            if (string.IsNullOrWhiteSpace(name)) return "?";
+            if (name.StartsWith("SPEAKER_", StringComparison.OrdinalIgnoreCase))
+            {
+                return name["SPEAKER_".Length..].TrimStart('0') is { Length: > 0 } n ? n : "0";
+            }
+            var words = name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            return words.Length >= 2
+                ? $"{char.ToUpperInvariant(words[0][0])}{char.ToUpperInvariant(words[1][0])}"
+                : char.ToUpperInvariant(words[0][0]).ToString();
+        }
+    }
 
     [ObservableProperty]
     private string _colorHex = "#6366F1";

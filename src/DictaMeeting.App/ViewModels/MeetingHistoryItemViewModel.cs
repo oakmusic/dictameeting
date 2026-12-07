@@ -139,8 +139,136 @@ public partial class MeetingHistoryItemViewModel : ObservableObject
         _ => "#64748B"
     };
 
+    // =========================================================================
+    // FILA DE LA PANTALLA «REUNIONES»
+    // =========================================================================
+
+    /// <summary>La reunión tiene capturas de pantalla guardadas en su carpeta.</summary>
+    public bool HasScreenshots { get; init; }
+
+    /// <summary>Esta es la reunión que se está grabando ahora mismo.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusBadgeText))]
+    [NotifyPropertyChangedFor(nameof(HasStatusBadge))]
+    [NotifyPropertyChangedFor(nameof(StatusBadgeColorHex))]
+    private bool _isRecordingNow;
+
+    /// <summary>Número de asistentes: los participantes indicados por el usuario o, si no hay, las voces detectadas.</summary>
+    public int AttendeeCount
+    {
+        get
+        {
+            var named = Meeting.GetUserParticipants().Count;
+            return named > 0 ? named : Meeting.Participants.Count;
+        }
+    }
+
+    /// <summary>Grupo de fecha de la lista (Hoy, Ayer, Esta semana, Este mes, Anteriores), ya traducido.</summary>
+    public string DateGroup => GetDateGroup(Date, DateTime.Now) switch
+    {
+        MeetingDateGroup.Today => Loc["Home_Group_Today"],
+        MeetingDateGroup.Yesterday => Loc["Home_Group_Yesterday"],
+        MeetingDateGroup.ThisWeek => Loc["Home_Group_ThisWeek"],
+        MeetingDateGroup.ThisMonth => Loc["Home_Group_ThisMonth"],
+        _ => Loc["Home_Group_Older"]
+    };
+
+    public static MeetingDateGroup GetDateGroup(DateTime date, DateTime now)
+    {
+        var day = date.Date;
+        var today = now.Date;
+        if (day >= today) return MeetingDateGroup.Today;
+        if (day == today.AddDays(-1)) return MeetingDateGroup.Yesterday;
+
+        // La semana empieza en lunes
+        var daysSinceMonday = ((int)today.DayOfWeek + 6) % 7;
+        if (day >= today.AddDays(-daysSinceMonday)) return MeetingDateGroup.ThisWeek;
+        if (day.Year == today.Year && day.Month == today.Month) return MeetingDateGroup.ThisMonth;
+        return MeetingDateGroup.Older;
+    }
+
+    /// <summary>Segunda línea de la fila: fecha · hora · duración · asistentes.</summary>
+    public string RowMetaText
+    {
+        get
+        {
+            var culture = DictaMeeting.App.Services.LocalizationManager.Instance.CurrentCulture;
+            var parts = new List<string>
+            {
+                Date.ToString("d MMM yyyy", culture),
+                Date.ToString("HH:mm", culture)
+            };
+
+            var duration = FormatShortDuration(Meeting.Duration);
+            if (!string.IsNullOrEmpty(duration)) parts.Add(duration);
+
+            var attendees = AttendeeCount;
+            if (attendees > 0)
+            {
+                parts.Add(attendees == 1
+                    ? Loc["Home_Row_Attendee_One"]
+                    : string.Format(Loc["Home_Row_Attendees"], attendees));
+            }
+
+            return string.Join(" · ", parts);
+        }
+    }
+
+    private static string FormatShortDuration(TimeSpan duration)
+    {
+        if (duration <= TimeSpan.Zero) return string.Empty;
+        var totalMinutes = Math.Max(1, (int)Math.Round(duration.TotalMinutes));
+        return totalMinutes >= 60
+            ? string.Format(Loc["Home_Duration_Hours"], totalMinutes / 60, (totalMinutes % 60).ToString("D2"))
+            : string.Format(Loc["Home_Duration_Minutes"], totalMinutes);
+    }
+
+    /// <summary>
+    /// Indicador de estado de la fila. Solo se marcan las excepciones: una reunión completada no muestra nada.
+    /// </summary>
+    public string StatusBadgeText
+    {
+        get
+        {
+            if (IsRecordingNow) return Loc["Home_Status_Recording"];
+            return Meeting.ProcessingStatus switch
+            {
+                ProcessingStatus.Processing => string.Format(Loc["History_Status_Processing"], (int)(Meeting.ProcessingProgress * 100)),
+                ProcessingStatus.Pending => Loc["History_Status_Pending"],
+                ProcessingStatus.Cancelled => Loc["History_Status_Cancelled"],
+                ProcessingStatus.Error => Loc["Common_Error"],
+                _ => string.Empty
+            };
+        }
+    }
+
+    public bool HasStatusBadge => !string.IsNullOrEmpty(StatusBadgeText);
+
+    public string StatusBadgeColorHex => IsRecordingNow ? "#EF4444" : ProcessingStatusColorHex;
+
+    /// <summary>
+    /// Búsqueda en memoria: título, fecha, participantes y texto de la transcripción.
+    /// </summary>
+    public bool Matches(string query)
+    {
+        if (string.IsNullOrWhiteSpace(query)) return true;
+        var q = query.Trim();
+        const StringComparison cmp = StringComparison.CurrentCultureIgnoreCase;
+
+        if (!string.IsNullOrEmpty(Meeting.Title) && Meeting.Title.Contains(q, cmp)) return true;
+        if (Date.ToString("dd/MM/yyyy").Contains(q, cmp)) return true;
+        if (Meeting.GetUserParticipants().Any(p => p.Contains(q, cmp))) return true;
+        if (Meeting.Participants.Any(p => !string.IsNullOrEmpty(p.DisplayName) && p.DisplayName.Contains(q, cmp))) return true;
+        return Meeting.Transcript.Any(t => !string.IsNullOrEmpty(t.Text) && t.Text.Contains(q, cmp));
+    }
+
     public void RefreshStatus()
     {
+        OnPropertyChanged(nameof(StatusBadgeText));
+        OnPropertyChanged(nameof(HasStatusBadge));
+        OnPropertyChanged(nameof(StatusBadgeColorHex));
+        OnPropertyChanged(nameof(RowMetaText));
+        OnPropertyChanged(nameof(AttendeeCount));
         OnPropertyChanged(nameof(ProcessingStatus));
         OnPropertyChanged(nameof(IsProcessing));
         OnPropertyChanged(nameof(IsPending));
@@ -169,6 +297,15 @@ public partial class MeetingHistoryItemViewModel : ObservableObject
     {
         Meeting = meeting;
     }
+}
+
+public enum MeetingDateGroup
+{
+    Today,
+    Yesterday,
+    ThisWeek,
+    ThisMonth,
+    Older
 }
 
 public class TranscriptSegmentPreviewItem

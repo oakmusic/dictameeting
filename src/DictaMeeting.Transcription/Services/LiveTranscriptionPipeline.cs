@@ -79,6 +79,12 @@ public class LiveTranscriptionPipeline : ILiveTranscriptionPipeline
     private Task? _processingTask;
     private CancellationTokenSource? _cts;
 
+    // Umbrales del aviso de retraso (cada fragmento dura como máximo MaxUtteranceDuration)
+    private const int BacklogWarningThreshold = 20;
+    private const int BacklogRecoveredThreshold = 2;
+    private bool _backlogWarningActive;
+    private int _pendingUtterances;
+
     private bool _isRunning;
     private bool _isSpeaking;
     private bool _disposed;
@@ -128,6 +134,8 @@ public class LiveTranscriptionPipeline : ILiveTranscriptionPipeline
             _speechStartSample = 0;
             _isSpeaking = false;
             _preBufferBytesTotal = 0;
+            _backlogWarningActive = false;
+            Interlocked.Exchange(ref _pendingUtterances, 0);
             _preBufferQueue.Clear();
             _vadSampleQueue.Clear();
             _activeSpeechBuffer.SetLength(0);
@@ -203,7 +211,9 @@ public class LiveTranscriptionPipeline : ILiveTranscriptionPipeline
         {
             try
             {
-                await taskToWait;
+                // ConfigureAwait(false): Dispose() espera de forma síncrona desde el hilo de UI al cerrar la app;
+                // sin esto la continuación se encolaría en un Dispatcher bloqueado (interbloqueo)
+                await taskToWait.ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -234,11 +244,15 @@ public class LiveTranscriptionPipeline : ILiveTranscriptionPipeline
             int chunkSamples = pcmAudioData.Length / 2;
             float rms = CalculateRms(pcmAudioData);
 
-            // 1. Alimentar cola de muestras float para Silero VAD (frames de 512 muestras = 32 ms)
-            for (int i = 0; i < pcmAudioData.Length - 1; i += 2)
+            // 1. Alimentar cola de muestras float para Silero VAD (frames de 512 muestras = 32 ms).
+            // Sin sesión VAD (modelo no disponible) nadie vacía la cola: no se encola para que no crezca sin límite
+            if (_vadSession != null)
             {
-                short sample = BitConverter.ToInt16(pcmAudioData, i);
-                _vadSampleQueue.Enqueue(sample / 32768f);
+                for (int i = 0; i < pcmAudioData.Length - 1; i += 2)
+                {
+                    short sample = BitConverter.ToInt16(pcmAudioData, i);
+                    _vadSampleQueue.Enqueue(sample / 32768f);
+                }
             }
 
             while (_vadSampleQueue.Count >= 512 && _vadSession != null)
@@ -359,7 +373,29 @@ public class LiveTranscriptionPipeline : ILiveTranscriptionPipeline
             }
 
             var utterance = new UtteranceItem(audioData, startTime, endTime, isMic);
-            _channel?.Writer.TryWrite(utterance);
+            if (_channel != null && _channel.Writer.TryWrite(utterance))
+            {
+                // El canal de un solo lector no admite Reader.Count: se lleva la cuenta aparte
+                ReportTranscriptionBacklog(Interlocked.Increment(ref _pendingUtterances));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Diagnóstico de la cola de frases pendientes (no acotada): avisa en el log si la transcripción en vivo
+    /// no da abasto y la cola crece, y cuando se recupera. No descarta audio.
+    /// </summary>
+    private void ReportTranscriptionBacklog(int pending)
+    {
+        if (!_backlogWarningActive && pending >= BacklogWarningThreshold)
+        {
+            _backlogWarningActive = true;
+            _logger?.LogWarning("La transcripción en vivo va con retraso: {Pending} fragmentos pendientes en cola.", pending);
+        }
+        else if (_backlogWarningActive && pending <= BacklogRecoveredThreshold)
+        {
+            _backlogWarningActive = false;
+            _logger?.LogInformation("La transcripción en vivo ha recuperado el retraso ({Pending} fragmentos pendientes).", pending);
         }
     }
 
@@ -367,10 +403,11 @@ public class LiveTranscriptionPipeline : ILiveTranscriptionPipeline
     {
         try
         {
-            while (await reader.WaitToReadAsync(cancellationToken))
+            while (await reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
             {
                 while (reader.TryRead(out var utterance))
                 {
+                    Interlocked.Decrement(ref _pendingUtterances);
                     if (cancellationToken.IsCancellationRequested) break;
 
                     try
@@ -378,7 +415,7 @@ public class LiveTranscriptionPipeline : ILiveTranscriptionPipeline
                         var segment = await _transcriptionService.TranscribeAudioChunkAsync(
                             utterance.PcmAudio,
                             utterance.StartTime,
-                            cancellationToken);
+                            cancellationToken).ConfigureAwait(false);
 
                         if (segment != null)
                         {

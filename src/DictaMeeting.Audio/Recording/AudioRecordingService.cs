@@ -108,48 +108,92 @@ public class AudioRecordingService : IAudioRecordingService
 
         await Task.Run(() =>
         {
+            // El WAV temporal es la única copia del audio: solo se borra cuando existe otra copia completa
+            bool audioPreserved = false;
             try
             {
                 _logger?.LogInformation("Codificando audio a formato comprimido: {Destination}", destination);
 
                 var extension = Path.GetExtension(destination).ToLowerInvariant();
-                using var reader = new WaveFileReader(tempWav);
-
-                if (extension == ".mp3")
+                using (var reader = new WaveFileReader(tempWav))
                 {
-                    MediaFoundationEncoder.EncodeToMp3(reader, destination, desiredBitRate: 64000);
-                }
-                else
-                {
-                    // AAC / M4A por defecto para voz
-                    MediaFoundationEncoder.EncodeToAac(reader, destination, desiredBitRate: 64000);
+                    if (extension == ".mp3")
+                    {
+                        MediaFoundationEncoder.EncodeToMp3(reader, destination, desiredBitRate: 64000);
+                    }
+                    else
+                    {
+                        // AAC / M4A por defecto para voz
+                        MediaFoundationEncoder.EncodeToAac(reader, destination, desiredBitRate: 64000);
+                    }
                 }
 
+                audioPreserved = true;
                 _logger?.LogInformation("Grabación comprimida generada con éxito ({Size} KB).", new FileInfo(destination).Length / 1024);
             }
             catch (Exception ex)
             {
                 _logger?.LogWarning(ex, "Fallo en la codificación Media Foundation. Copiando audio original como respaldo.");
-                // Si falla la compresión, asegurar que el archivo no se pierde renombrando el WAV
+                // Un archivo comprimido a medio escribir no es reproducible
+                TryDeleteFile(destination);
+
                 var fallbackPath = Path.ChangeExtension(destination, ".wav");
-                File.Copy(tempWav, fallbackPath, overwrite: true);
-                destination = fallbackPath;
+                try
+                {
+                    File.Copy(tempWav, fallbackPath, overwrite: true);
+                    destination = fallbackPath;
+                    audioPreserved = true;
+                }
+                catch (Exception copyEx)
+                {
+                    // Disco lleno, permisos...: se conserva el temporal para no perder el audio
+                    TryDeleteFile(fallbackPath);
+                    _logger?.LogError(copyEx, "No se pudo guardar el audio en la carpeta de la reunión. Se conserva el archivo temporal: {TempPath}", tempWav);
+                    destination = tempWav;
+                }
             }
             finally
             {
-                // Limpiar siempre el archivo temporal de grabación
-                try
+                if (audioPreserved)
                 {
-                    if (File.Exists(tempWav))
-                    {
-                        File.Delete(tempWav);
-                    }
+                    TryDeleteFile(tempWav);
                 }
-                catch { }
             }
         }, cancellationToken);
 
         return destination;
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch { }
+    }
+
+    public void AbortRecording()
+    {
+        if (!_isRecording) return;
+        _isRecording = false;
+
+        try
+        {
+            _tempWriter?.Dispose();
+        }
+        catch { }
+        _tempWriter = null;
+
+        if (!string.IsNullOrEmpty(_tempWavPath))
+        {
+            TryDeleteFile(_tempWavPath);
+        }
+        _tempWavPath = null;
+        _logger?.LogInformation("Grabación descartada antes de iniciar la captura.");
     }
 
     public void Dispose()
@@ -159,9 +203,41 @@ public class AudioRecordingService : IAudioRecordingService
 
         if (_isRecording)
         {
-            _tempWriter?.Dispose();
-            _tempWriter = null;
             _isRecording = false;
+            try
+            {
+                _tempWriter?.Dispose();
+            }
+            catch { }
+            _tempWriter = null;
+
+            // Cierre de la app con la grabación en curso: el audio no debe quedarse olvidado en %TEMP%
+            PreserveTemporaryRecording();
+        }
+    }
+
+    /// <summary>Mueve el WAV temporal junto al destino previsto (con extensión .wav) sin codificarlo.</summary>
+    private void PreserveTemporaryRecording()
+    {
+        var tempWav = _tempWavPath;
+        var destination = _destinationFilePath;
+        if (string.IsNullOrEmpty(tempWav) || !File.Exists(tempWav) || string.IsNullOrEmpty(destination)) return;
+
+        var target = Path.ChangeExtension(destination, ".wav");
+        try
+        {
+            var dir = Path.GetDirectoryName(target);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+            File.Move(tempWav, target, overwrite: true);
+            _tempWavPath = null;
+            _logger?.LogWarning("La aplicación se cerró durante una grabación. Audio conservado en: {Path}", target);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogError(ex, "No se pudo mover la grabación interrumpida. Se conserva en: {TempPath}", tempWav);
         }
     }
 }

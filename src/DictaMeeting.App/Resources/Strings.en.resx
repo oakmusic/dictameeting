@@ -202,7 +202,7 @@
     <value>Recording</value>
   </data>
   <data name="Meeting_Models_Summary" xml:space="preserve">
-    <value>Live ({0}) / Processed ({1})</value>
+    <value>Transcription: {0}</value>
   </data>
   <data name="Meeting_Audio_Sources_Tooltip" xml:space="preserve">
     <value>{0} • {1}</value>
@@ -406,10 +406,10 @@
     <value>Copy minutes to clipboard</value>
   </data>
   <data name="Minutes_Save_Md" xml:space="preserve">
-    <value>Save .md</value>
+    <value>Save</value>
   </data>
   <data name="Minutes_Save_Md_Tooltip" xml:space="preserve">
-    <value>Save minutes to Markdown file (.md)</value>
+    <value>Save the minutes as Word (.docx), PDF or Markdown (.md)</value>
   </data>
   <data name="Minutes_Impersonal_Option" xml:space="preserve">
     <value>Impersonal minutes</value>
@@ -922,20 +922,11 @@ Do you want to change location anyway?</value>
   <data name="AiConfig_Custom_Endpoint_Placeholder" xml:space="preserve">
     <value>Server base URL or endpoint (e.g. https://my-server.com/v1)</value>
   </data>
-  <data name="AiConfig_Custom_Model_Label" xml:space="preserve">
-    <value>Model name available on the server.</value>
-  </data>
-  <data name="AiConfig_Custom_Model_Placeholder" xml:space="preserve">
-    <value>Model name or identifier on your server (e.g. qwen3.8-27b)</value>
-  </data>
   <data name="AiConfig_Test_Connection" xml:space="preserve">
     <value>Test connection</value>
   </data>
   <data name="AiConfig_Endpoint_Title" xml:space="preserve">
     <value>Endpoint</value>
-  </data>
-  <data name="AiConfig_Model_Title" xml:space="preserve">
-    <value>Model</value>
   </data>
   <data name="AiConfig_Save_Key_Button" xml:space="preserve">
     <value>💾 Save Key</value>
@@ -1017,12 +1008,6 @@ Do you want to change location anyway?</value>
   </data>
   <data name="AiConfig_Custom_Endpoint_Empty_Title" xml:space="preserve">
     <value>Endpoint required</value>
-  </data>
-  <data name="AiConfig_Custom_Model_Empty_Msg" xml:space="preserve">
-    <value>Enter the model name for the Custom server (e.g. qwen3.8-27b).</value>
-  </data>
-  <data name="AiConfig_Custom_Model_Empty_Title" xml:space="preserve">
-    <value>Model required</value>
   </data>
   <data name="AiConfig_Custom_Saved_Msg" xml:space="preserve">
     <value>Custom server configuration saved successfully.</value>
@@ -1406,13 +1391,13 @@ Do you want to change location anyway?</value>
     <value>Supported formats:</value>
   </data>
   <data name="Import_Audio_Button" xml:space="preserve">
-    <value>Import &amp; Process</value>
+    <value>Import &amp; transcribe</value>
   </data>
   <data name="Import_Audio_Change" xml:space="preserve">
     <value>Change</value>
   </data>
   <data name="Import_Audio_Note" xml:space="preserve">
-    <value>⚙️ Will be processed with the configured final model and current language settings.</value>
+    <value>If no model is installed, no meeting is created.</value>
   </data>
   <data name="Import_Transcript_Title" xml:space="preserve">
     <value>Import Transcript</value>
@@ -1596,9 +1581,6 @@ Do you want to change location anyway?</value>
   <data name="Msg_CustomServer_Model_Required_Title" xml:space="preserve">
     <value>Model Required</value>
   </data>
-  <data name="Msg_CustomServer_Model_Required" xml:space="preserve">
-    <value>Enter the model name for Custom Server (e.g. qwen3.8-27b).</value>
-  </data>
   <data name="Msg_CustomServer_Saved_Title" xml:space="preserve">
     <value>Custom Server</value>
   </data>
@@ -1693,6 +1675,15 @@ Do you want to change location anyway?</value>
   </data>
   <data name="Import_Audio_TranscriptionAndDiarization" xml:space="preserve">
     <value>Transcription + diarization</value>
+  </data>
+  <data name="Models_NotInstalled_Title" xml:space="preserve">
+    <value>Model not installed</value>
+  </data>
+  <data name="Models_NotInstalled_Tooltip" xml:space="preserve">
+    <value>Model not installed. Download it from Settings &gt; Models.</value>
+  </data>
+  <data name="Models_NotInstalled_Message" xml:space="preserve">
+    <value>The model “{0}” is not installed. Download it from Settings &gt; Models before processing audio.</value>
   </data>
   <data name="Reprocess_Modal_Title" xml:space="preserve">
     <value>Reprocess Audio</value>
@@ -1792,5 +1783,630 @@ Do you want to change location anyway?</value>
   </data>
   <data name="DeleteActaVersion_Success_Status" xml:space="preserve">
     <value>Minutes version successfully deleted.</value>
+  </data>
+  <data name="ScreenCapture_Title" xml:space="preserve">
+    <value>Screenshots</value>
+  </data>
+  <data name="ScreenCapture_Enable" xml:space="preserve">
+    <value>Save screenshots of a window while recording</value>
+  </data>
+  <data name="ScreenCapture_Enable_Desc" xml:space="preserve">
+    <value>An image is saved only when the window content changes, for example when the slide changes.</value>
+  </data>
+  <data name="ScreenCapture_Unsupported" xml:space="preserve">
+    <value>This version of Windows cannot capture windows (Windows 10 version 1903 or later is required). The rest of DictaMeeting works normally.</value>
+  </data>
+  <data name="ScreenCapture_Window_Label" xml:space="preserve">
+    <value>Window to capture</value>
+  </data>
+  <data name="ScreenCapture_Window_Placeholder" xml:space="preserve">
+    <value>Choose a window…</value>
+  </data>
+  <data name="ScreenCapture_Window_Tooltip" xml:space="preserve">
+    <value>Only this window is captured, even when covered by others. Never the full desktop.</value>
+  </data>
+  <data name="ScreenCapture_Window_Empty" xml:space="preserve">
+    <value>No open windows were found. Open the Teams, Zoom or Meet meeting and press Refresh.</value>
+  </data>
+  <data name="ScreenCapture_Refresh_Tooltip" xml:space="preserve">
+    <value>Refresh the list of open windows</value>
+  </data>
+  <data name="ScreenCapture_Clear" xml:space="preserve">
+    <value>Remove</value>
+  </data>
+  <data name="ScreenCapture_Clear_Tooltip" xml:space="preserve">
+    <value>Stop capturing this window</value>
+  </data>
+  <data name="ScreenCapture_Interval_Label" xml:space="preserve">
+    <value>Frequency</value>
+  </data>
+  <data name="ScreenCapture_Interval_30" xml:space="preserve">
+    <value>Every 30 seconds</value>
+  </data>
+  <data name="ScreenCapture_Interval_60" xml:space="preserve">
+    <value>Every minute (recommended)</value>
+  </data>
+  <data name="ScreenCapture_Interval_120" xml:space="preserve">
+    <value>Every 2 minutes</value>
+  </data>
+  <data name="ScreenCapture_Interval_Tooltip" xml:space="preserve">
+    <value>How often the window content is checked for changes</value>
+  </data>
+  <data name="ScreenCapture_Sensitivity_Label" xml:space="preserve">
+    <value>Sensitivity</value>
+  </data>
+  <data name="ScreenCapture_Sensitivity_High" xml:space="preserve">
+    <value>High · small changes (2%)</value>
+  </data>
+  <data name="ScreenCapture_Sensitivity_Medium" xml:space="preserve">
+    <value>Medium · recommended (4%)</value>
+  </data>
+  <data name="ScreenCapture_Sensitivity_Low" xml:space="preserve">
+    <value>Low · large changes only (8%)</value>
+  </data>
+  <data name="ScreenCapture_Sensitivity_Tooltip" xml:space="preserve">
+    <value>Share of the compared area that must change to save a new screenshot</value>
+  </data>
+  <data name="ScreenCapture_Region_Label" xml:space="preserve">
+    <value>Compared area</value>
+  </data>
+  <data name="ScreenCapture_Region_Desc" xml:space="preserve">
+    <value>Margins are ignored, as that is where participant cameras and control bars usually appear.</value>
+  </data>
+  <data name="ScreenCapture_Region_Left" xml:space="preserve">
+    <value>Left</value>
+  </data>
+  <data name="ScreenCapture_Region_Right" xml:space="preserve">
+    <value>Right</value>
+  </data>
+  <data name="ScreenCapture_Region_Top" xml:space="preserve">
+    <value>Top</value>
+  </data>
+  <data name="ScreenCapture_Region_Bottom" xml:space="preserve">
+    <value>Bottom</value>
+  </data>
+  <data name="ScreenCapture_Region_Reset" xml:space="preserve">
+    <value>Reset</value>
+  </data>
+  <data name="ScreenCapture_Region_Reset_Tooltip" xml:space="preserve">
+    <value>Restore the recommended margins</value>
+  </data>
+  <data name="ScreenCapture_Region_Preview" xml:space="preserve">
+    <value>Schematic view</value>
+  </data>
+  <data name="ScreenCapture_Region_Summary" xml:space="preserve">
+    <value>Ignoring {0}% on the left, {1}% on the right, {2}% at the top and {3}% at the bottom.</value>
+  </data>
+  <data name="ScreenCapture_Privacy_Note" xml:space="preserve">
+    <value>Let participants know that screenshots are being saved, just as with audio recording. Images are stored only on this computer, in the meeting's “capturas” folder.</value>
+  </data>
+  <data name="ScreenCapture_Indicator_Ready" xml:space="preserve">
+    <value>Screenshots: {0}</value>
+  </data>
+  <data name="ScreenCapture_Indicator_NoWindow" xml:space="preserve">
+    <value>Screenshots: no window</value>
+  </data>
+  <data name="ScreenCapture_Indicator_Active" xml:space="preserve">
+    <value>Capturing {0} · {1} saved</value>
+  </data>
+  <data name="ScreenCapture_Indicator_Minimized" xml:space="preserve">
+    <value>{0} minimized · paused</value>
+  </data>
+  <data name="ScreenCapture_Indicator_Lost" xml:space="preserve">
+    <value>Screenshots: window unavailable</value>
+  </data>
+  <data name="ScreenCapture_Indicator_Error" xml:space="preserve">
+    <value>Screenshots: retrying…</value>
+  </data>
+  <data name="ScreenCapture_Tooltip_Ready" xml:space="preserve">
+    <value>While recording, “{0}” will be checked every {1} s and an image will be saved when its content changes.</value>
+  </data>
+  <data name="ScreenCapture_Tooltip_NoWindow" xml:space="preserve">
+    <value>Choose the window to capture in Recording settings.</value>
+  </data>
+  <data name="ScreenCapture_Tooltip_Active" xml:space="preserve">
+    <value>Capturing “{0}”. Screenshots saved: {1}.</value>
+  </data>
+  <data name="ScreenCapture_Tooltip_Minimized" xml:space="preserve">
+    <value>The window is minimized. Screenshots will resume automatically when it is restored.</value>
+  </data>
+  <data name="ScreenCapture_Tooltip_Lost" xml:space="preserve">
+    <value>The captured window has been closed. Audio recording continues; you can choose another window in Recording settings.</value>
+  </data>
+  <data name="ScreenCapture_Tooltip_Error" xml:space="preserve">
+    <value>The window could not be captured. It will be retried automatically.</value>
+  </data>
+  <data name="Privacy_Item_Screenshots" xml:space="preserve">
+    <value>Screenshots</value>
+  </data>
+  <data name="Privacy_Storage_Screenshots" xml:space="preserve">
+    <value>Screenshots of the chosen window are stored locally in the meeting folder. This feature is optional and off by default.</value>
+  </data>
+  <data name="App_Close_Recording_Title" xml:space="preserve">
+    <value>Recording in progress</value>
+  </data>
+  <data name="App_Close_Recording_Message" xml:space="preserve">
+    <value>A meeting is being recorded.
+
+Do you want to stop recording, save the meeting and close DictaMeeting?
+
+Choose “No” to keep recording. Any pending final processing can be completed later.</value>
+  </data>
+  <data name="ScreenCapture_Indicator_LowDiskSpace" xml:space="preserve">
+    <value>Screenshots: low disk space</value>
+  </data>
+  <data name="ScreenCapture_Tooltip_LowDiskSpace" xml:space="preserve">
+    <value>Less than {0} MB is left on the meeting's disk. Screenshots are paused so the audio recording is not put at risk, and will resume automatically once there is space.</value>
+  </data>
+  <data name="Home_Title" xml:space="preserve">
+    <value>Meetings</value>
+  </data>
+  <data name="Home_Search_Placeholder" xml:space="preserve">
+    <value>Search by title, participant or text</value>
+  </data>
+  <data name="Home_NewMeeting" xml:space="preserve">
+    <value>New meeting</value>
+  </data>
+  <data name="Home_NewMeeting_More" xml:space="preserve">
+    <value>More ways to create a meeting</value>
+  </data>
+  <data name="Home_Record" xml:space="preserve">
+    <value>Record meeting</value>
+  </data>
+  <data name="Home_ImportAudio" xml:space="preserve">
+    <value>Import audio…</value>
+  </data>
+  <data name="Home_ImportTranscript" xml:space="preserve">
+    <value>Import transcript…</value>
+  </data>
+  <data name="Home_Group_Today" xml:space="preserve">
+    <value>Today</value>
+  </data>
+  <data name="Home_Group_Yesterday" xml:space="preserve">
+    <value>Yesterday</value>
+  </data>
+  <data name="Home_Group_ThisWeek" xml:space="preserve">
+    <value>This week</value>
+  </data>
+  <data name="Home_Group_ThisMonth" xml:space="preserve">
+    <value>This month</value>
+  </data>
+  <data name="Home_Group_Older" xml:space="preserve">
+    <value>Earlier</value>
+  </data>
+  <data name="Home_Empty_Title" xml:space="preserve">
+    <value>No meetings yet</value>
+  </data>
+  <data name="Home_Empty_Body" xml:space="preserve">
+    <value>Record a meeting or import audio. It will appear here with its transcript and minutes.</value>
+  </data>
+  <data name="Home_Empty_Button" xml:space="preserve">
+    <value>Record your first meeting</value>
+  </data>
+  <data name="Home_NoResults" xml:space="preserve">
+    <value>No meetings match “{0}”.</value>
+  </data>
+  <data name="Home_Row_Attendees" xml:space="preserve">
+    <value>{0} attendees</value>
+  </data>
+  <data name="Home_Row_Attendee_One" xml:space="preserve">
+    <value>1 attendee</value>
+  </data>
+  <data name="Home_Duration_Minutes" xml:space="preserve">
+    <value>{0} min</value>
+  </data>
+  <data name="Home_Duration_Hours" xml:space="preserve">
+    <value>{0} h {1} min</value>
+  </data>
+  <data name="Home_Status_Recording" xml:space="preserve">
+    <value>Recording</value>
+  </data>
+  <data name="Home_Icon_Audio" xml:space="preserve">
+    <value>Has audio</value>
+  </data>
+  <data name="Home_Icon_Acta" xml:space="preserve">
+    <value>Has minutes</value>
+  </data>
+  <data name="Home_Icon_Screenshots" xml:space="preserve">
+    <value>Has screenshots</value>
+  </data>
+  <data name="Home_Row_More_Tooltip" xml:space="preserve">
+    <value>More actions</value>
+  </data>
+  <data name="Home_Menu_Open" xml:space="preserve">
+    <value>Open</value>
+  </data>
+  <data name="Home_Menu_Export" xml:space="preserve">
+    <value>Export</value>
+  </data>
+  <data name="Home_Menu_Export_Markdown" xml:space="preserve">
+    <value>Transcript (Markdown)</value>
+  </data>
+  <data name="Home_Menu_Export_Text" xml:space="preserve">
+    <value>Transcript (plain text)</value>
+  </data>
+  <data name="Home_Menu_Export_Json" xml:space="preserve">
+    <value>Full meeting (JSON)</value>
+  </data>
+  <data name="Home_Menu_Delete" xml:space="preserve">
+    <value>Delete…</value>
+  </data>
+  <data name="Nav_BackToMeetings" xml:space="preserve">
+    <value>Meetings</value>
+  </data>
+  <data name="Nav_BackToMeetings_Tooltip" xml:space="preserve">
+    <value>Back to the meeting list</value>
+  </data>
+  <data name="Header_RecordingPill" xml:space="preserve">
+    <value>Recording</value>
+  </data>
+  <data name="Header_RecordingPill_Tooltip" xml:space="preserve">
+    <value>Go back to the meeting being recorded</value>
+  </data>
+  <data name="Prepare_Title" xml:space="preserve">
+    <value>Get ready to record</value>
+  </data>
+  <data name="Prepare_Subtitle" xml:space="preserve">
+    <value>Check that the levels move when you speak, then press Start when you're ready.</value>
+  </data>
+  <data name="Prepare_Audio" xml:space="preserve">
+    <value>Audio</value>
+  </data>
+  <data name="Prepare_Audio_Hint" xml:space="preserve">
+    <value>Levels are shown live while you get ready. Nothing is recorded until you press Start.</value>
+  </data>
+  <data name="Prepare_Transcription" xml:space="preserve">
+    <value>Transcription</value>
+  </data>
+  <data name="Prepare_MoreOptions" xml:space="preserve">
+    <value>More options</value>
+  </data>
+  <data name="Prepare_Remembered_Note" xml:space="preserve">
+    <value>These settings will be remembered for your next meeting.</value>
+  </data>
+  <data name="Panel_Participants_Collapse" xml:space="preserve">
+    <value>Collapse the participants panel</value>
+  </data>
+  <data name="Panel_Participants_Expand" xml:space="preserve">
+    <value>Expand the participants panel</value>
+  </data>
+  <data name="Panel_Side_Collapse" xml:space="preserve">
+    <value>Collapse the side panel</value>
+  </data>
+  <data name="Panel_Side_Expand" xml:space="preserve">
+    <value>Expand the side panel</value>
+  </data>
+  <data name="Panel_Splitter_Tooltip" xml:space="preserve">
+    <value>Drag to resize. Double-click to collapse or expand.</value>
+  </data>
+  <data name="Captures_Tab" xml:space="preserve">
+    <value>Screenshots</value>
+  </data>
+  <data name="Captures_Current_Caption" xml:space="preserve">
+    <value>Screenshot at {0}</value>
+  </data>
+  <data name="Captures_Item_Tooltip" xml:space="preserve">
+    <value>Go to {0}</value>
+  </data>
+  <data name="Captures_Transcript_Tooltip" xml:space="preserve">
+    <value>Screenshots were taken during this turn</value>
+  </data>
+  <data name="Captures_Marker_Tooltip" xml:space="preserve">
+    <value>Screenshot at {0}</value>
+  </data>
+  <data name="Player_Speed_Tooltip" xml:space="preserve">
+    <value>Playback speed (click to change)</value>
+  </data>
+  <data name="Player_Timeline_Tooltip" xml:space="preserve">
+    <value>Timeline. Space: play or pause. Arrow keys: ±5 s</value>
+  </data>
+  <data name="Processing_Eta" xml:space="preserve">
+    <value>~{0} left</value>
+  </data>
+  <data name="Processing_Eta_Minutes" xml:space="preserve">
+    <value>{0} min</value>
+  </data>
+  <data name="Processing_Eta_Seconds" xml:space="preserve">
+    <value>{0} s</value>
+  </data>
+  <data name="Import_Title_Label" xml:space="preserve">
+    <value>Title</value>
+  </data>
+  <data name="Import_Language_Label" xml:space="preserve">
+    <value>Audio language</value>
+  </data>
+  <data name="Import_Quality_Label" xml:space="preserve">
+    <value>Transcription model</value>
+  </data>
+  <data name="Import_Quality_Fast" xml:space="preserve">
+    <value>Fast</value>
+  </data>
+  <data name="Import_Quality_Max" xml:space="preserve">
+    <value>Maximum quality</value>
+  </data>
+  <data name="Import_Quality_Estimate" xml:space="preserve">
+    <value>≈ {0} min for this audio</value>
+  </data>
+  <data name="Import_Quality_EstimatePerHour" xml:space="preserve">
+    <value>≈ {0} min per hour of audio</value>
+  </data>
+  <data name="Import_NoModel" xml:space="preserve">
+    <value>No speech model is installed. Download one to transcribe; no meeting was created.</value>
+  </data>
+  <data name="Import_OpenModelManager" xml:space="preserve">
+    <value>Open model manager</value>
+  </data>
+  <data name="Import_Fallback_Notice" xml:space="preserve">
+    <value>Transcribed with {0} because the chosen model is not installed.</value>
+  </data>
+  <data name="Prepare_Quality_Label" xml:space="preserve">
+    <value>Final transcription model</value>
+  </data>
+  <data name="Prepare_Quality_Hint" xml:space="preserve">
+    <value>Defaults come from Settings › Transcription. Changes here apply to this meeting only.</value>
+  </data>
+  <data name="Reprocess_Quality_Label" xml:space="preserve">
+    <value>Transcription model</value>
+  </data>
+  <data name="Settings_Nav_General" xml:space="preserve">
+    <value>General</value>
+  </data>
+  <data name="Settings_Nav_Recording" xml:space="preserve">
+    <value>Recording</value>
+  </data>
+  <data name="Settings_Nav_Transcription" xml:space="preserve">
+    <value>Transcription</value>
+  </data>
+  <data name="Settings_Nav_Ai" xml:space="preserve">
+    <value>AI minutes</value>
+  </data>
+  <data name="Settings_Nav_Vocabulary" xml:space="preserve">
+    <value>Vocabulary</value>
+  </data>
+  <data name="Settings_Nav_Privacy" xml:space="preserve">
+    <value>Privacy</value>
+  </data>
+  <data name="Settings_Nav_About" xml:space="preserve">
+    <value>About</value>
+  </data>
+  <data name="Settings_Back" xml:space="preserve">
+    <value>Back</value>
+  </data>
+  <data name="Settings_Theme_System" xml:space="preserve">
+    <value>System</value>
+  </data>
+  <data name="Settings_Theme_Hint" xml:space="preserve">
+    <value>With “System”, the app follows the Windows light or dark mode and switches by itself when Windows does.</value>
+  </data>
+  <data name="Settings_Rec_Language_Hint" xml:space="preserve">
+    <value>Language suggested when preparing each meeting. You can change it for each one.</value>
+  </data>
+  <data name="Settings_Rec_Devices_Hint" xml:space="preserve">
+    <value>The microphone, system audio and window captures are chosen when preparing the meeting and remembered for the next one.</value>
+  </data>
+  <data name="Banner_GoToMeeting" xml:space="preserve">
+    <value>Go to the meeting</value>
+  </data>
+  <data name="Banner_OpenModels" xml:space="preserve">
+    <value>Open models</value>
+  </data>
+  <data name="Banner_Details_Show" xml:space="preserve">
+    <value>Show details</value>
+  </data>
+  <data name="Banner_Details_Hide" xml:space="preserve">
+    <value>Hide details</value>
+  </data>
+  <data name="Banner_Dismiss_Tooltip" xml:space="preserve">
+    <value>Dismiss</value>
+  </data>
+  <data name="Toast_Dismiss_Tooltip" xml:space="preserve">
+    <value>Close</value>
+  </data>
+  <data name="Confirm_NoAsr_Title" xml:space="preserve">
+    <value>Speech model not installed</value>
+  </data>
+  <data name="Confirm_NoAsr_Message" xml:space="preserve">
+    <value>At least one speech model must be installed to transcribe audio. Do you want to open the model list to download one?</value>
+  </data>
+  <data name="Confirm_NoAsr_Open" xml:space="preserve">
+    <value>Open models</value>
+  </data>
+  <data name="Confirm_NoAsr_Later" xml:space="preserve">
+    <value>Not now</value>
+  </data>
+  <data name="Confirm_Discard" xml:space="preserve">
+    <value>Discard</value>
+  </data>
+  <data name="Confirm_DeleteKey" xml:space="preserve">
+    <value>Delete key</value>
+  </data>
+  <data name="Confirm_DeleteModel" xml:space="preserve">
+    <value>Delete model</value>
+  </data>
+  <data name="Confirm_ChangeWithoutMove" xml:space="preserve">
+    <value>Change without moving</value>
+  </data>
+  <data name="Confirm_StopAndOpen" xml:space="preserve">
+    <value>Stop and open</value>
+  </data>
+  <data name="Confirm_KeepRecording" xml:space="preserve">
+    <value>Keep recording</value>
+  </data>
+  <data name="Confirm_StopAndExit" xml:space="preserve">
+    <value>Stop and exit</value>
+  </data>
+  <data name="Confirm_CloseApp_Title" xml:space="preserve">
+    <value>Recording in progress</value>
+  </data>
+  <data name="Confirm_CloseApp_Message" xml:space="preserve">
+    <value>A meeting is being recorded. If you exit now, the recording will stop and the meeting will be saved. Any pending final processing can be completed later.</value>
+  </data>
+  <data name="Msg_Banner_Import_Audio_Failed" xml:space="preserve">
+    <value>The audio could not be imported.</value>
+  </data>
+  <data name="Msg_Banner_Import_Transcript_Failed" xml:space="preserve">
+    <value>The transcript could not be imported.</value>
+  </data>
+  <data name="Msg_Banner_Meeting_Start_Failed" xml:space="preserve">
+    <value>The meeting could not be started.</value>
+  </data>
+  <data name="Msg_Banner_Clipboard_Failed" xml:space="preserve">
+    <value>Could not copy to the clipboard.</value>
+  </data>
+  <data name="Msg_Banner_Model_Download_Failed" xml:space="preserve">
+    <value>The model {0} could not be downloaded.</value>
+  </data>
+  <data name="Msg_Banner_Model_Folder_Failed" xml:space="preserve">
+    <value>The selected folder could not be used.</value>
+  </data>
+  <data name="Msg_Banner_Model_Location_Failed" xml:space="preserve">
+    <value>The models location could not be changed.</value>
+  </data>
+  <data name="Msg_Banner_Summary_Model_Failed" xml:space="preserve">
+    <value>The live summary model could not be downloaded.</value>
+  </data>
+  <data name="Msg_Banner_Title_Save_Failed" xml:space="preserve">
+    <value>The new title could not be saved.</value>
+  </data>
+  <data name="Msg_Banner_Open_Meeting_Failed" xml:space="preserve">
+    <value>The meeting could not be opened.</value>
+  </data>
+  <data name="Msg_Banner_Processing_Failed" xml:space="preserve">
+    <value>Processing the meeting failed.</value>
+  </data>
+  <data name="Msg_Model_Already_Installed" xml:space="preserve">
+    <value>The model “{0}” is already installed.</value>
+  </data>
+  <data name="Msg_Model_Location_Updated_Found" xml:space="preserve">
+    <value>Models location updated: {0}. Found {1} compatible model(s).</value>
+  </data>
+  <data name="Msg_Model_Location_Updated_Empty" xml:space="preserve">
+    <value>Models location updated: {0}. The folder doesn't contain downloaded models yet.</value>
+  </data>
+  <data name="AiModels_Error_Empty" xml:space="preserve">
+    <value>Type the model identifier.</value>
+  </data>
+  <data name="AiModels_Error_OpenRouterFormat" xml:space="preserve">
+    <value>An OpenRouter identifier looks like provider/model, with no spaces. For example: anthropic/claude-sonnet-5.5.</value>
+  </data>
+  <data name="AiModels_Error_Spaces" xml:space="preserve">
+    <value>The model name can't contain spaces.</value>
+  </data>
+  <data name="AiModels_Error_Duplicate" xml:space="preserve">
+    <value>That model is already in the list.</value>
+  </data>
+  <data name="AiModels_Delete_Title" xml:space="preserve">
+    <value>Remove the model?</value>
+  </data>
+  <data name="AiModels_Delete_Message" xml:space="preserve">
+    <value>{0} will be removed from the list. Minutes already generated with it don't change.</value>
+  </data>
+  <data name="AiModels_Delete_Confirm" xml:space="preserve">
+    <value>Remove model</value>
+  </data>
+  <data name="AiModels_Test_NoModel" xml:space="preserve">
+    <value>✕ Couldn't connect: add at least one model to test the connection.</value>
+  </data>
+  <data name="AiModels_Title" xml:space="preserve">
+    <value>Models</value>
+  </data>
+  <data name="AiModels_OpenRouter_Hint" xml:space="preserve">
+    <value>Copy the identifier shown on the model's page at openrouter.ai. For example: anthropic/claude-sonnet-5.5.</value>
+  </data>
+  <data name="AiModels_Custom_Hint" xml:space="preserve">
+    <value>The model name as your server offers it. For example: qwen3.8-27b. The connection test uses the selected model.</value>
+  </data>
+  <data name="AiModels_Add" xml:space="preserve">
+    <value>Add</value>
+  </data>
+  <data name="AiModels_Save" xml:space="preserve">
+    <value>Save</value>
+  </data>
+  <data name="AiModels_Edit" xml:space="preserve">
+    <value>Edit</value>
+  </data>
+  <data name="AiModels_Delete" xml:space="preserve">
+    <value>Remove</value>
+  </data>
+  <data name="AiModels_Empty" xml:space="preserve">
+    <value>No models yet. Add the first one.</value>
+  </data>
+  <data name="AiModels_Input_Tooltip" xml:space="preserve">
+    <value>Type the identifier and press Enter or Add</value>
+  </data>
+  <data name="Acta_Server_Label" xml:space="preserve">
+    <value>Server</value>
+  </data>
+  <data name="Acta_NoModels_Hint" xml:space="preserve">
+    <value>No models for this server.</value>
+  </data>
+  <data name="Acta_Open_AiSettings" xml:space="preserve">
+    <value>Open AI settings</value>
+  </data>
+  <data name="Acta_Error_NoModel_OpenRouter" xml:space="preserve">
+    <value>There are no OpenRouter models. Add one in Settings › AI minutes.</value>
+  </data>
+  <data name="Acta_Error_NoModel_Custom" xml:space="preserve">
+    <value>There are no custom server models. Add one in Settings › AI minutes.</value>
+  </data>
+  <data name="Acta_Error_CustomServer_NotConfigured" xml:space="preserve">
+    <value>The custom server isn't set up yet (endpoint and API key) in Settings › AI minutes.</value>
+  </data>
+  <data name="Acta_Error_OpenRouter_NoKey" xml:space="preserve">
+    <value>The OpenRouter API key is missing. Save it in Settings › AI minutes.</value>
+  </data>
+  <data name="Models_Option_NotInstalled" xml:space="preserve">
+    <value>Not downloaded</value>
+  </data>
+  <data name="Models_Live_Label" xml:space="preserve">
+    <value>Live model</value>
+  </data>
+  <data name="Models_Live_Caption" xml:space="preserve">
+    <value>Light and fast: transcribes while you record.</value>
+  </data>
+  <data name="Models_Final_Label" xml:space="preserve">
+    <value>Final model</value>
+  </data>
+  <data name="Models_Final_Caption" xml:space="preserve">
+    <value>More accurate: redoes the transcript when you finish.</value>
+  </data>
+  <data name="Settings_Models_Hint" xml:space="preserve">
+    <value>Preselected for every new meeting. When preparing one you can change them for that meeting only.</value>
+  </data>
+  <data name="Models_Option_Accuracy" xml:space="preserve">
+    <value>Accuracy</value>
+  </data>
+  <data name="Models_Option_Languages" xml:space="preserve">
+    <value>{0} languages</value>
+  </data>
+  <data name="Models_Option_Speed_VeryFast" xml:space="preserve">
+    <value>Very fast</value>
+  </data>
+  <data name="Models_Option_Speed_Fast" xml:space="preserve">
+    <value>Fast</value>
+  </data>
+  <data name="Models_Option_Speed_Moderate" xml:space="preserve">
+    <value>Moderate</value>
+  </data>
+  <data name="Live_Fallback_Notice" xml:space="preserve">
+    <value>The chosen live model is not downloaded: using {0}.</value>
+  </data>
+  <data name="Panel_Side_Widen" xml:space="preserve">
+    <value>Widen the panel for comfortable reading (the transcript gets narrower)</value>
+  </data>
+  <data name="Panel_Side_Restore" xml:space="preserve">
+    <value>Restore the previous panel width</value>
+  </data>
+  <data name="Acta_Save_Dialog_Title" xml:space="preserve">
+    <value>Save the meeting minutes</value>
+  </data>
+  <data name="Acta_Save_Filter" xml:space="preserve">
+    <value>Word document (*.docx)|*.docx|PDF (*.pdf)|*.pdf|Markdown (*.md)|*.md</value>
+  </data>
+  <data name="Acta_Saved_Notice" xml:space="preserve">
+    <value>Minutes saved to: {0}</value>
+  </data>
+  <data name="Acta_Save_Failed" xml:space="preserve">
+    <value>The minutes could not be saved</value>
   </data>
 </root>

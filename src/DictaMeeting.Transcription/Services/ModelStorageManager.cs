@@ -82,6 +82,26 @@ public static class ModelStorageManager
                 });
             }
 
+            // 2b. Parakeet TDT v3 y Cohere Transcribe (sherpa-onnx)
+            foreach (var layout in new[] { SherpaOfflineModelLayout.Parakeet, SherpaOfflineModelLayout.Cohere })
+            {
+                var offlinePath = Path.Combine(directory, layout.FolderName);
+                if (!Directory.Exists(offlinePath))
+                {
+                    continue;
+                }
+
+                items.Add(new ModelStorageItem
+                {
+                    Id = layout.Model.ToString().ToLowerInvariant(),
+                    DisplayName = layout.Model == ModelSize.ParakeetTdtV3 ? "Parakeet TDT 0.6B v3" : "Cohere Transcribe 2B",
+                    RelativePath = layout.FolderName,
+                    IsDirectory = true,
+                    TotalSizeBytes = CalculateDirectorySize(offlinePath),
+                    IsValid = SherpaOfflineModelLayout.IsDirectoryValid(offlinePath, layout.Model)
+                });
+            }
+
             // 3. Modelos Whisper (ggml-*.bin)
             foreach (var file in Directory.GetFiles(directory, "ggml-*.bin"))
             {

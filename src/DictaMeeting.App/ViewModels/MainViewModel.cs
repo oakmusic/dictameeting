@@ -12,6 +12,7 @@ using DictaMeeting.Audio.Events;
 using DictaMeeting.Audio.Interfaces;
 using DictaMeeting.Audio.Models;
 using DictaMeeting.Diarization.Interfaces;
+using DictaMeeting.Infrastructure.Export;
 using DictaMeeting.Infrastructure.Persistence;
 using DictaMeeting.Infrastructure.Security;
 using DictaMeeting.Meetings.Enums;
@@ -28,13 +29,20 @@ using DictaMeeting.App.Diagnostics;
 
 namespace DictaMeeting.App.ViewModels;
 
-public class TranscriptionModelOption
+public partial class TranscriptionModelOption : ObservableObject
 {
     public bool IsAutomatic { get; set; }
     public bool IsSameAsLive { get; set; }
     public ModelSize? ModelSize { get; set; }
     public string DisplayName { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    private bool _isAvailable = true;
+
+    [ObservableProperty]
+    private string? _availabilityTooltip;
+
     public override string ToString() => DisplayName;
 }
 
@@ -75,6 +83,10 @@ public partial class MainViewModel : ObservableObject
     private readonly SemaphoreSlim _historyLoadSemaphore = new(1, 1);
 
     public VocabularyManagerViewModel VocabularyManager { get; }
+    public ScreenCaptureViewModel ScreenCapture { get; }
+
+    /// <summary>Ancho y estado colapsado de los paneles de la página de reunión.</summary>
+    public WorkspaceLayoutViewModel Layout { get; }
     public int VocabularyCount => _vocabularyService?.GetTerms().Count ?? 0;
 
     public Task? CurrentProcessingTask { get; internal set; }
@@ -88,6 +100,13 @@ public partial class MainViewModel : ObservableObject
 
     partial void OnCurrentStateChanged(MeetingState value)
     {
+        // Red de seguridad: si la grabación termina por cualquier vía, las capturas se detienen
+        if (value is MeetingState.Idle or MeetingState.Completed or MeetingState.Processing or MeetingState.Finalizing or MeetingState.Error
+            && ScreenCapture?.IsRecordingActive == true)
+        {
+            ScreenCapture.OnRecordingStoppedAsync().SafeFireAndForget(_logger, "ScreenCapture_StopOnStateChange");
+        }
+
         OnPropertyChanged(nameof(IsIdle));
         OnPropertyChanged(nameof(IsRecording));
         OnPropertyChanged(nameof(IsProcessing));
@@ -108,6 +127,9 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(OpenMeetingAudioStatusText));
         OnPropertyChanged(nameof(HasPlayerAudio));
         OnPropertyChanged(nameof(IsAudioPlaying));
+        OnPropertyChanged(nameof(ShowRecordingPill));
+        RefreshRecordingFlags();
+        SyncPreparationAudioMonitoring();
     }
 
     [ObservableProperty]
@@ -115,6 +137,8 @@ public partial class MainViewModel : ObservableObject
 
     partial void OnIsStartingMeetingChanged(bool value)
     {
+        OnPropertyChanged(nameof(ShowRecordingPill));
+        SyncPreparationAudioMonitoring();
         OnPropertyChanged(nameof(IsIdle));
         OnPropertyChanged(nameof(CanStartMeeting));
         OnPropertyChanged(nameof(StartButtonText));
@@ -146,6 +170,23 @@ public partial class MainViewModel : ObservableObject
         IsEditingMeetingTitle = true;
     }
 
+    /// <summary>
+    /// El usuario ha cambiado el título de una reunión nueva que aún no existe (no hay reunión abierta).
+    /// </summary>
+    private bool _isNewMeetingTitleCustomized;
+
+    /// <summary>
+    /// Hay una reunión nueva en preparación con datos introducidos por el usuario (título, participantes,
+    /// organizador o empresa) que todavía no se han guardado en ningún sitio.
+    /// </summary>
+    public bool HasUnsavedNewMeetingPreparation =>
+        _meetingService.CurrentMeeting == null &&
+        CurrentState == MeetingState.Idle &&
+        (_isNewMeetingTitleCustomized ||
+         RealParticipants.Count > 0 ||
+         !string.IsNullOrWhiteSpace(Organizer) ||
+         !string.IsNullOrWhiteSpace(Company));
+
     [RelayCommand]
     private void FinishEditMeetingTitle()
     {
@@ -155,16 +196,28 @@ public partial class MainViewModel : ObservableObject
         }
         MeetingTitle = MeetingTitle.Trim();
         IsEditingMeetingTitle = false;
+        if (_meetingService.CurrentMeeting == null)
+        {
+            _isNewMeetingTitleCustomized = true;
+        }
         if (_meetingService.CurrentMeeting != null)
         {
             _meetingService.CurrentMeeting.Title = MeetingTitle;
             if (CurrentState == MeetingState.Completed || _meetingService.CurrentMeeting.State == MeetingState.Completed)
             {
-                _repository.SaveMeetingAsync(_meetingService.CurrentMeeting, CancellationToken.None).SafeFireAndForget(_logger, "MeetingTitle_SaveMeeting");
-                LoadSavedMeetingsAsync().SafeFireAndForget(_logger, "MeetingTitle_LoadSavedMeetings");
+                // Recargar el historial solo cuando el guardado haya terminado: si no, la recarga puede leer
+                // el título antiguo del disco y devolverlo a la pantalla
+                SaveRenamedMeetingAndReloadHistoryAsync(_meetingService.CurrentMeeting)
+                    .SafeFireAndForget(_logger, "MeetingTitle_SaveAndReload");
             }
         }
         RefreshWorkspaceState();
+    }
+
+    private async Task SaveRenamedMeetingAndReloadHistoryAsync(Meeting meeting)
+    {
+        await _repository.SaveMeetingAsync(meeting, CancellationToken.None);
+        await LoadSavedMeetingsAsync();
     }
 
     [RelayCommand]
@@ -235,14 +288,14 @@ public partial class MainViewModel : ObservableObject
             await _liveSummaryModelManager.EnsureModelDownloadedAsync(progress);
             IsLiveSummaryModelDownloaded = true;
             IsDownloadingSummaryModel = false;
-            StatusMessage = "Modelo de resumen en vivo descargado y listo.";
+            Notify("Modelo de resumen en vivo descargado y listo.");
             UpdateLiveSummaryRelativeTime();
         }
         catch (Exception ex)
         {
             IsDownloadingSummaryModel = false;
             _logger?.LogError(ex, "Error al descargar el modelo local de resumen.");
-            StatusMessage = $"Error al descargar modelo de resumen: {ex.Message}";
+            NotifyProblem(Loc("Msg_Banner_Summary_Model_Failed"), ex.Message);
         }
     }
 
@@ -314,6 +367,13 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private bool _canCancelPostProcessing = true;
 
+    /// <summary>Tiempo restante estimado del procesamiento final («Quedan ~3 min»); vacío si aún no hay base para estimarlo.</summary>
+    [ObservableProperty]
+    private string _postProcessingEtaText = string.Empty;
+
+    private DateTime _postProcessingEtaStartUtc;
+    private double _postProcessingEtaStartProgress;
+
     [ObservableProperty]
     private double _postProcessingProgress;
 
@@ -347,6 +407,11 @@ public partial class MainViewModel : ObservableObject
 
     partial void OnIsPostProcessingChanged(bool value)
     {
+        if (!value)
+        {
+            _postProcessingEtaStartUtc = default;
+            PostProcessingEtaText = string.Empty;
+        }
         OnPropertyChanged(nameof(TranscriptHeaderTitle));
         OnPropertyChanged(nameof(SummaryHeaderTitle));
         OnPropertyChanged(nameof(TranscriptHeaderSubtitle));
@@ -435,9 +500,6 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    [ObservableProperty]
-    private bool _isMeetingSettingsModalOpen;
-
     public string MicrophoneSummary
     {
         get => !CaptureMicrophone ? "Micro: Desactivado" :
@@ -501,16 +563,44 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Modelo de la transcripción: en una reunión terminada, el que se usó de verdad; si no, la calidad elegida (U9).
+    /// </summary>
     public string ModelsSummary
     {
         get
         {
             var loc = DictaMeeting.App.Services.LocalizationManager.Instance;
-            string live = GetModelShortName(SelectedLiveModel);
-            string final = GetModelShortName(SelectedFinalModel);
-            return string.Format(loc["Meeting_Models_Summary"], live, final);
+            var meeting = _meetingService.CurrentMeeting;
+            string name;
+            if (IsOpenMeetingCompleted && !string.IsNullOrWhiteSpace(meeting?.ProcessingModel))
+            {
+                name = Enum.TryParse<ModelSize>(meeting.ProcessingModel, true, out var used)
+                    ? GetModelShortName(used)
+                    : meeting.ProcessingModel;
+            }
+            else
+            {
+                name = GetModelOptionTitle(EffectiveMeetingFinalModel);
+            }
+
+            return string.Format(loc["Meeting_Models_Summary"], name);
         }
     }
+
+    private static string GetModelShortName(ModelSize size) => size switch
+    {
+        ModelSize.Tiny => "Whisper Tiny",
+        ModelSize.Base => "Whisper Base",
+        ModelSize.Small => "Whisper Small",
+        ModelSize.Medium => "Whisper Medium",
+        ModelSize.LargeV3Turbo => "Whisper Large-v3",
+        ModelSize.Qwen3_06B => "Qwen3 0.6B",
+        ModelSize.Qwen3_17B => "Qwen3 1.7B",
+        ModelSize.ParakeetTdtV3 => "Parakeet v3",
+        ModelSize.CohereTranscribe => "Cohere Transcribe",
+        _ => size.ToString()
+    };
 
     public string LanguageDisplayShort => SelectedLanguage?.Mode switch
     {
@@ -541,24 +631,6 @@ public partial class MainViewModel : ObservableObject
         return model.DisplayName;
     }
 
-    [RelayCommand]
-    private async Task OpenMeetingSettingsAsync()
-    {
-        IsMeetingSettingsModalOpen = true;
-        await LoadAudioDevicesAsync();
-    }
-
-    [RelayCommand]
-    private void CloseMeetingSettings()
-    {
-        if (IsMonitoringAudio)
-        {
-            ToggleAudioMonitoringAsync().SafeFireAndForget(_logger, "CloseMeetingSettings_ToggleAudioMonitoring");
-        }
-        IsMeetingSettingsModalOpen = false;
-        SaveCurrentUserSettings();
-    }
-
     public void SaveCurrentUserSettings()
     {
         if (_isLoadingSettings)
@@ -580,19 +652,27 @@ public partial class MainViewModel : ObservableObject
                 SelectedSystemDeviceName = SelectedSystemDevice?.Name ?? (AvailableSystemDevices.Count == 0 ? previousSettings.SelectedSystemDeviceName : null),
                 SelectedLiveModel = SelectedLiveModel?.ModelSize?.ToString() ?? (SelectedLiveModel?.IsAutomatic == true ? "Auto" : null),
                 SelectedFinalModel = SelectedFinalModel?.IsSameAsLive == true ? "SameAsLive" : (SelectedFinalModel?.ModelSize?.ToString() ?? (SelectedFinalModel?.IsAutomatic == true ? "Auto" : null)),
+                FinalTranscriptionModel = FinalTranscriptionModel?.ToString(),
+                LiveTranscriptionModel = LiveTranscriptionModel?.ToString(),
+                // Se sigue escribiendo la calidad para que una versión anterior lea algo coherente
+                FinalTranscriptionQuality = FinalTranscriptionModel is { } finalModel
+                    ? TranscriptionQualityPolicy.QualityOf(finalModel).ToString()
+                    : null,
                 SelectedLanguage = SelectedLanguage?.Mode.ToString(),
                 UiLanguage = UiLanguage,
                 IsDarkMode = IsDarkMode,
+                ThemeMode = ThemeMode,
                 EnableDiarizationOnTranscription = EnableDiarizationOnTranscription,
                 CustomAiEndpoint = CustomAiEndpoint,
-                CustomAiModel = CustomAiModel,
-                SelectedAiModelId = SelectedAiModel?.Id,
                 SelectedAiConfigProvider = SelectedAiConfigProvider,
                 ShowRecordingNotice = ShowRecordingNotice,
                 HasSeenRecordingNotice = HasSeenRecordingNotice,
                 FirstRunModelsPromptCompleted = FirstRunModelsPromptCompleted,
                 ModelsDirectory = IsCustomModelsDirectory ? CurrentModelsDirectory : null
             };
+            ScreenCapture?.ApplyTo(settings);
+            Layout?.ApplyTo(settings);
+            ApplyAiModelSettings(settings);
             _userSettingsService?.SaveSettings(settings);
         }
         catch (Exception ex)
@@ -641,18 +721,8 @@ public partial class MainViewModel : ObservableObject
         SaveCurrentUserSettings();
     }
 
-    // Propiedades de IA y Generación de Actas (OpenRouter)
-    public ObservableCollection<AiModelOption> AvailableAiModels { get; } = new();
+    // Propiedades de Generación de Actas (servidor y modelo: MainViewModel.AiModels.cs)
     public ObservableCollection<ActaDetailLevel> AvailableDetailLevels { get; } = new();
-
-    [ObservableProperty]
-    private AiModelOption? _selectedAiModel;
-
-    [ObservableProperty]
-    private string _customModelName = string.Empty;
-
-    [ObservableProperty]
-    private bool _isCustomModelSelected;
 
     [ObservableProperty]
     private ActaDetailLevel _selectedDetailLevel = ActaDetailLevel.Normal;
@@ -718,9 +788,6 @@ public partial class MainViewModel : ObservableObject
 
     private bool _isInternalActaVersionSwitch;
 
-    [ObservableProperty]
-    private bool _isAiConfigModalOpen;
-
     // Proveedor seleccionado en la configuración de IA ("OpenRouter" o "CustomServer")
     [ObservableProperty]
     private string _selectedAiConfigProvider = "OpenRouter";
@@ -749,9 +816,6 @@ public partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     private bool _isRecordingNoticeModalOpen;
-
-    [ObservableProperty]
-    private bool _isPrivacySettingsModalOpen;
 
     partial void OnShowRecordingNoticeChanged(bool value)
     {
@@ -783,9 +847,6 @@ public partial class MainViewModel : ObservableObject
     // Configuración Servidor Personalizado OpenAI-Compatible
     [ObservableProperty]
     private string _customAiEndpoint = string.Empty;
-
-    [ObservableProperty]
-    private string _customAiModel = string.Empty;
 
     [ObservableProperty]
     private string _customServerApiKeyInput = string.Empty;
@@ -825,7 +886,23 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(SystemSummaryBadge));
         OnPropertyChanged(nameof(ThemeToggleToolTip));
         OnPropertyChanged(nameof(CurrentThemeName));
+        OnPropertyChanged(nameof(UiLanguageIsSpanish));
+        OnPropertyChanged(nameof(UiLanguageIsEnglish));
+        RefreshAllModelOptions();
+        OnPropertyChanged(nameof(ModelsSummary));
         SaveCurrentUserSettings();
+    }
+
+    public bool UiLanguageIsSpanish
+    {
+        get => !string.Equals(UiLanguage, "en", StringComparison.OrdinalIgnoreCase);
+        set { if (value) UiLanguage = "es"; }
+    }
+
+    public bool UiLanguageIsEnglish
+    {
+        get => string.Equals(UiLanguage, "en", StringComparison.OrdinalIgnoreCase);
+        set { if (value) UiLanguage = "en"; }
     }
 
     public string ThemeToggleIcon => IsDarkMode ? "☀" : "🌙";
@@ -838,35 +915,6 @@ public partial class MainViewModel : ObservableObject
 
     public string SystemSummaryBadge => $"{CurrentThemeName} · {(UiLanguage == "en" ? "English" : "Español")}";
 
-    [ObservableProperty]
-    private bool _isSystemSettingsModalOpen;
-
-    [RelayCommand]
-    private void OpenSystemSettingsFromSettings()
-    {
-        IsOpenedFromGlobalSettings = true;
-        IsGlobalSettingsModalOpen = false;
-        IsSystemSettingsModalOpen = true;
-    }
-
-    [RelayCommand]
-    private void OpenSystemSettings()
-    {
-        IsSystemSettingsModalOpen = true;
-    }
-
-    [RelayCommand]
-    private void CloseSystemSettingsModal()
-    {
-        IsSystemSettingsModalOpen = false;
-        SaveCurrentUserSettings();
-        if (IsOpenedFromGlobalSettings)
-        {
-            IsOpenedFromGlobalSettings = false;
-            IsGlobalSettingsModalOpen = true;
-        }
-    }
-
     [RelayCommand]
     private void SelectLanguage(string languageCode)
     {
@@ -876,7 +924,61 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private void SelectTheme(string theme)
     {
-        IsDarkMode = string.Equals(theme, "Dark", StringComparison.OrdinalIgnoreCase);
+        ThemeMode = Enum.TryParse<DictaMeeting.App.Services.ThemeMode>(theme, true, out var mode)
+            ? mode.ToString()
+            : nameof(DictaMeeting.App.Services.ThemeMode.System);
+    }
+
+    /// <summary>Apariencia elegida: "System" (por defecto), "Light" u "Dark".</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ThemeIsSystem))]
+    [NotifyPropertyChangedFor(nameof(ThemeIsLight))]
+    [NotifyPropertyChangedFor(nameof(ThemeIsDark))]
+    private string _themeMode = nameof(DictaMeeting.App.Services.ThemeMode.System);
+
+    public bool ThemeIsSystem
+    {
+        get => ThemeMode == nameof(DictaMeeting.App.Services.ThemeMode.System);
+        set { if (value) ThemeMode = nameof(DictaMeeting.App.Services.ThemeMode.System); }
+    }
+
+    public bool ThemeIsLight
+    {
+        get => ThemeMode == nameof(DictaMeeting.App.Services.ThemeMode.Light);
+        set { if (value) ThemeMode = nameof(DictaMeeting.App.Services.ThemeMode.Light); }
+    }
+
+    public bool ThemeIsDark
+    {
+        get => ThemeMode == nameof(DictaMeeting.App.Services.ThemeMode.Dark);
+        set { if (value) ThemeMode = nameof(DictaMeeting.App.Services.ThemeMode.Dark); }
+    }
+
+    partial void OnThemeModeChanged(string value)
+    {
+        if (!Enum.TryParse<DictaMeeting.App.Services.ThemeMode>(value, true, out var mode)) return;
+
+        DictaMeeting.App.Services.ThemeManager.SetMode(mode);
+        IsDarkMode = DictaMeeting.App.Services.ThemeManager.IsDarkMode;
+        SaveCurrentUserSettings();
+    }
+
+    // El tema cambia fuera de este ViewModel (Windows o la elección ya guardada): se refleja sin volver a guardar.
+    private bool _isApplyingExternalTheme;
+
+    /// <summary>Si Windows cambia de modo estando en «Sistema», la interfaz se pone al día sin reiniciar.</summary>
+    private void OnThemeManagerChanged(bool dark)
+    {
+        if (IsDarkMode == dark) return;
+        _isApplyingExternalTheme = true;
+        try
+        {
+            IsDarkMode = dark;
+        }
+        finally
+        {
+            _isApplyingExternalTheme = false;
+        }
     }
 
     partial void OnIsDarkModeChanged(bool value)
@@ -886,25 +988,54 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(ThemeToggleToolTip));
         OnPropertyChanged(nameof(CurrentThemeName));
         OnPropertyChanged(nameof(SystemSummaryBadge));
-        SaveCurrentUserSettings();
+        if (!_isApplyingExternalTheme)
+        {
+            SaveCurrentUserSettings();
+        }
     }
 
     [RelayCommand]
     private void ToggleTheme()
     {
-        IsDarkMode = !IsDarkMode;
+        ThemeMode = IsDarkMode
+            ? nameof(DictaMeeting.App.Services.ThemeMode.Light)
+            : nameof(DictaMeeting.App.Services.ThemeMode.Dark);
     }
 
-    // Navegación Principal (0: Nueva Reunión, 1: Historial de Reuniones)
+    // =========================================================================
+    // NAVEGACIÓN: «Reuniones» (inicio) ↔ página de la reunión
+    // =========================================================================
+
+    /// <summary>Página de la reunión abierta (preparar, grabar o revisar).</summary>
+    public const int MeetingPageTab = 0;
+
+    /// <summary>Pantalla de inicio «Reuniones».</summary>
+    public const int HomePageTab = 1;
+
+    /// <summary>Página visible. La app arranca en «Reuniones».</summary>
     [ObservableProperty]
-    private int _selectedNavigationTab;
+    [NotifyPropertyChangedFor(nameof(IsHomePage))]
+    [NotifyPropertyChangedFor(nameof(IsMeetingPage))]
+    [NotifyPropertyChangedFor(nameof(IsSettingsPage))]
+    [NotifyPropertyChangedFor(nameof(ShowRecordingPill))]
+    private int _selectedNavigationTab = HomePageTab;
+
+    public bool IsHomePage => SelectedNavigationTab == HomePageTab;
+
+    public bool IsMeetingPage => SelectedNavigationTab == MeetingPageTab;
+
+    /// <summary>
+    /// Píldora «● Grabando 12:34» de la cabecera: hace visible la grabación en curso desde cualquier otra pantalla.
+    /// </summary>
+    public bool ShowRecordingPill => (IsRecording || IsStartingMeeting) && !IsMeetingPage;
 
     partial void OnSelectedNavigationTabChanged(int value)
     {
-        if (value == 1)
+        if (value == HomePageTab)
         {
             LoadSavedMeetingsAsync().SafeFireAndForget(_logger, "History_OnSelectedNavigationTabChanged");
         }
+        SyncPreparationAudioMonitoring();
     }
 
     [RelayCommand]
@@ -912,8 +1043,7 @@ public partial class MainViewModel : ObservableObject
     {
         if (IsRecording || IsStartingMeeting)
         {
-            MessageBox.Show(Loc("Msg_Meeting_Active_NewSession"),
-                Loc("Msg_Meeting_Active_Title"), MessageBoxButton.OK, MessageBoxImage.Information);
+            NotifyMeetingActive(Loc("Msg_Meeting_Active_NewSession"));
             return;
         }
 
@@ -939,12 +1069,16 @@ public partial class MainViewModel : ObservableObject
 
         // 3. Resetear metadatos con reloj actual del sistema
         MeetingTitle = $"Reunión {DateTime.Now:yyyy-MM-dd HH:mm}";
+        _isNewMeetingTitleCustomized = false;
         Organizer = string.Empty;
         Company = string.Empty;
         UpdateAvailableActaVersions(null);
         IsActaEditMode = false;
         WorkspaceRightTab = 0;
         HistoricalDetailTab = 0;
+
+        // Los modelos de la reunión vuelven a los predeterminados de Ajustes
+        ResetMeetingModelsToDefaults();
 
         // 4. Asegurar estado Idle y desbloqueo de controles de audio/whisper
         CurrentState = MeetingState.Idle;
@@ -954,24 +1088,27 @@ public partial class MainViewModel : ObservableObject
         PostProcessingStatusText = string.Empty;
         RefreshWorkspaceState();
 
-        // 5. Navegar a pestaña de reunión
-        SelectedNavigationTab = 0;
+        // 5. Navegar a la página de la reunión
+        SelectedNavigationTab = MeetingPageTab;
+        SyncPreparationAudioMonitoring();
         StatusMessage = "Nueva sesión lista. Configure los dispositivos y pulse 'Iniciar'.";
     }
 
+    /// <summary>Vuelve a la reunión abierta; la usa la píldora de grabación.</summary>
     [RelayCommand]
-    private void SelectNewMeetingTab() => SelectedNavigationTab = 0;
+    private void ShowMeetingPage() => SelectedNavigationTab = MeetingPageTab;
 
+    /// <summary>Botón «← Reuniones»: vuelve a la pantalla de inicio y refresca la lista.</summary>
     [RelayCommand]
-    private void SelectHistoryTab()
+    private void ShowMeetingsHome()
     {
-        if (SelectedNavigationTab != 1)
+        if (SelectedNavigationTab != HomePageTab)
         {
-            SelectedNavigationTab = 1;
+            SelectedNavigationTab = HomePageTab;
         }
         else
         {
-            LoadSavedMeetingsAsync().SafeFireAndForget(_logger, "History_SelectHistoryTab");
+            LoadSavedMeetingsAsync().SafeFireAndForget(_logger, "History_ShowMeetingsHome");
         }
     }
 
@@ -1009,19 +1146,297 @@ public partial class MainViewModel : ObservableObject
 
     public bool HasSelectedImportAudioFile => !string.IsNullOrWhiteSpace(SelectedImportAudioFilePath) && System.IO.File.Exists(SelectedImportAudioFilePath);
 
+    /// <summary>
+    /// Modelo predeterminado de la transcripción final (Ajustes › Transcripción). Null hasta que el usuario
+    /// lo elige: entonces se propone el que recomienda el equipo. Cada reunión nueva, importar y reprocesar
+    /// lo preseleccionan. Puede ser cualquier modelo ASR: los dos Qwen3 («Máxima calidad» / «Rápida») o
+    /// cualquier otro descargado.
+    /// </summary>
+    [ObservableProperty]
+    private ModelSize? _finalTranscriptionModel;
+
+    /// <summary>
+    /// Modelo predeterminado de la transcripción en vivo (Ajustes › Transcripción): uno ligero. Null =
+    /// automático, el más rápido de los instalados. Cada reunión nueva lo preselecciona.
+    /// </summary>
+    [ObservableProperty]
+    private ModelSize? _liveTranscriptionModel;
+
+    /// <summary>Modelo en vivo elegido solo para la reunión que se prepara. Null = el predeterminado.</summary>
+    [ObservableProperty]
+    private ModelSize? _meetingLiveModel;
+
+    /// <summary>Modelo final elegido solo para la reunión que se prepara. Null = el predeterminado.</summary>
+    [ObservableProperty]
+    private ModelSize? _meetingFinalModel;
+
+    private ModelSize? _recommendedFinalModel;
+
+    /// <summary>Modelo con el que se está transcribiendo en vivo la reunión en curso.</summary>
+    private ModelSize? _activeLiveModel;
+
+    /// <summary>El modelo final que se aplica: el elegido o, mientras no haya elegido, el que recomienda el equipo.</summary>
+    public ModelSize EffectiveFinalModel =>
+        FinalTranscriptionModel ?? _recommendedFinalModel ?? ModelSize.Qwen3_17B;
+
+    /// <summary>El modelo en vivo predeterminado: el elegido o, si no, el más rápido de los instalados.</summary>
+    public ModelSize EffectiveLiveModel =>
+        LiveTranscriptionModel ?? TranscriptionQualityPolicy.ResolveLive(SafeInstalledModelSizes()) ?? ModelSize.Qwen3_06B;
+
+    /// <summary>Modelo en vivo de la reunión que se prepara: el suyo o el predeterminado.</summary>
+    public ModelSize EffectiveMeetingLiveModel => MeetingLiveModel ?? EffectiveLiveModel;
+
+    /// <summary>Modelo final de la reunión que se prepara: el suyo o el predeterminado.</summary>
+    public ModelSize EffectiveMeetingFinalModel => MeetingFinalModel ?? EffectiveFinalModel;
+
+    private ModelPickerViewModel? _settingsLivePicker;
+    private ModelPickerViewModel? _settingsFinalPicker;
+    private ModelPickerViewModel? _meetingLivePicker;
+    private ModelPickerViewModel? _meetingFinalPicker;
+    private ModelPickerViewModel? _importModelPicker;
+    private ModelPickerViewModel? _reprocessModelPicker;
+
+    /// <summary>Ajustes › Transcripción: modelo en vivo predeterminado.</summary>
+    public ModelPickerViewModel SettingsLivePicker => _settingsLivePicker ??= new(model => LiveTranscriptionModel = model);
+
+    /// <summary>Ajustes › Transcripción: modelo final predeterminado.</summary>
+    public ModelPickerViewModel SettingsFinalPicker => _settingsFinalPicker ??= new(model => FinalTranscriptionModel = model);
+
+    /// <summary>Preparar reunión: modelo en vivo de esta reunión (no cambia el predeterminado).</summary>
+    public ModelPickerViewModel MeetingLivePicker => _meetingLivePicker ??= new(model => MeetingLiveModel = model);
+
+    /// <summary>Preparar reunión: modelo final de esta reunión (no cambia el predeterminado).</summary>
+    public ModelPickerViewModel MeetingFinalPicker => _meetingFinalPicker ??= new(model => MeetingFinalModel = model);
+
+    /// <summary>Importar audio: modelo de esta importación.</summary>
+    public ModelPickerViewModel ImportModelPicker => _importModelPicker ??= new(model => ImportModel = model);
+
+    /// <summary>Reprocesar: modelo de este reproceso.</summary>
+    public ModelPickerViewModel ReprocessModelPicker => _reprocessModelPicker ??= new(model => ReprocessModel = model);
+
+    partial void OnFinalTranscriptionModelChanged(ModelSize? value)
+    {
+        RefreshQualityBindings();
+        SaveCurrentUserSettings();
+    }
+
+    partial void OnLiveTranscriptionModelChanged(ModelSize? value)
+    {
+        RefreshLiveModelBindings();
+        SaveCurrentUserSettings();
+    }
+
+    partial void OnMeetingLiveModelChanged(ModelSize? value)
+    {
+        OnPropertyChanged(nameof(EffectiveMeetingLiveModel));
+        MeetingLivePicker.Sync(EffectiveMeetingLiveModel);
+    }
+
+    partial void OnMeetingFinalModelChanged(ModelSize? value)
+    {
+        OnPropertyChanged(nameof(EffectiveMeetingFinalModel));
+        MeetingFinalPicker.Sync(EffectiveMeetingFinalModel);
+        OnPropertyChanged(nameof(ModelsSummary));
+    }
+
+    private void RefreshQualityBindings()
+    {
+        OnPropertyChanged(nameof(EffectiveFinalModel));
+        OnPropertyChanged(nameof(EffectiveMeetingFinalModel));
+        // Mientras no se haya cambiado en la reunión, el modelo de la reunión sigue al predeterminado
+        if (!SettingsFinalPicker.Sync(EffectiveFinalModel) | !MeetingFinalPicker.Sync(EffectiveMeetingFinalModel))
+        {
+            RefreshAllModelOptions();
+        }
+        OnPropertyChanged(nameof(ModelsSummary));
+    }
+
+    private void RefreshLiveModelBindings()
+    {
+        var effective = EffectiveLiveModel;
+        OnPropertyChanged(nameof(EffectiveLiveModel));
+        OnPropertyChanged(nameof(EffectiveMeetingLiveModel));
+        if (!SettingsLivePicker.Sync(effective) | !MeetingLivePicker.Sync(MeetingLiveModel ?? effective))
+        {
+            RefreshAllModelOptions();
+        }
+    }
+
+    /// <summary>
+    /// Una reunión nueva parte de los modelos predeterminados de Ajustes; lo que se cambie al prepararla
+    /// solo vale para ella.
+    /// </summary>
+    private void ResetMeetingModelsToDefaults()
+    {
+        MeetingLiveModel = null;
+        MeetingFinalModel = null;
+        RebuildMeetingModelPickers();
+    }
+
+    /// <summary>Título visible de cada modelo en el selector final: calidad para Qwen3, nombre para el resto.</summary>
+    private string GetModelOptionTitle(ModelSize model) => model switch
+    {
+        ModelSize.Qwen3_17B => Loc("Import_Quality_Max"),
+        ModelSize.Qwen3_06B => Loc("Import_Quality_Fast"),
+        ModelSize.LargeV3Turbo => "Whisper Large-v3 Turbo",
+        ModelSize.ParakeetTdtV3 => "Parakeet TDT v3",
+        _ => GetModelShortName(model)
+    };
+
+    /// <summary>Título en el selector en vivo: aquí «Rápida» no distingue nada, se usa el nombre del modelo.</summary>
+    private string GetLiveModelOptionTitle(ModelSize model) => model switch
+    {
+        ModelSize.Qwen3_06B => "Qwen3-ASR 0.6B",
+        _ => GetModelOptionTitle(model)
+    };
+
+    private string GetModelOptionSubtitle(ModelSize model, bool forLive = false) => model switch
+    {
+        ModelSize.Qwen3_17B => "Qwen3-ASR 1.7B · Alibaba",
+        ModelSize.Qwen3_06B => forLive ? "Alibaba Qwen" :"Qwen3-ASR 0.6B · Alibaba",
+        ModelSize.ParakeetTdtV3 => "NVIDIA · " + LocFmt("Models_Option_Languages", 25),
+        ModelSize.CohereTranscribe => "Cohere · " + LocFmt("Models_Option_Languages", 14),
+        _ => "OpenAI · " + LocFmt("Models_Option_Languages", 99)
+    };
+
+    /// <summary>Velocidad en el directo, en palabras: lo que importa es que siga el ritmo de la reunión.</summary>
+    private string GetLiveSpeedText(ModelSize model) => TranscriptionQualityPolicy.SpeedLevel(model) switch
+    {
+        >= 5 => Loc("Models_Option_Speed_VeryFast"),
+        4 => Loc("Models_Option_Speed_Fast"),
+        _ => Loc("Models_Option_Speed_Moderate")
+    };
+
+    private HashSet<ModelSize> SafeInstalledModelSizes()
+    {
+        try
+        {
+            return GetInstalledModelSizes();
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogDebug(ex, "No se pudo leer la lista de modelos instalados para el selector.");
+            return new HashSet<ModelSize>();
+        }
+    }
+
+    private IEnumerable<ModelOptionViewModel> BuildFinalModelOptions(
+        IReadOnlySet<ModelSize> installed, ModelSize selected, TimeSpan? audioDuration) =>
+        TranscriptionQualityPolicy.SelectableFinalModels(installed, selected).Select(model => new ModelOptionViewModel(
+            model,
+            GetModelOptionTitle(model),
+            GetModelOptionSubtitle(model),
+            BuildEstimateText(model, audioDuration),
+            TranscriptionQualityPolicy.AccuracyLevel(model),
+            installed.Contains(model)));
+
+    private IEnumerable<ModelOptionViewModel> BuildLiveModelOptions(IReadOnlySet<ModelSize> installed, ModelSize selected) =>
+        TranscriptionQualityPolicy.SelectableLiveModels(installed, selected).Select(model => new ModelOptionViewModel(
+            model,
+            GetLiveModelOptionTitle(model),
+            GetModelOptionSubtitle(model, forLive: true),
+            GetLiveSpeedText(model),
+            TranscriptionQualityPolicy.AccuracyLevel(model),
+            installed.Contains(model)));
+
+    private void RebuildMeetingModelPickers()
+    {
+        var installed = SafeInstalledModelSizes();
+        MeetingLivePicker.SetOptions(BuildLiveModelOptions(installed, EffectiveMeetingLiveModel), EffectiveMeetingLiveModel);
+        MeetingFinalPicker.SetOptions(BuildFinalModelOptions(installed, EffectiveMeetingFinalModel, null), EffectiveMeetingFinalModel);
+    }
+
+    /// <summary>Rehace todos los selectores de modelo (tras descargar o borrar modelos, o cambiar de idioma).</summary>
+    private void RefreshAllModelOptions()
+    {
+        var installed = SafeInstalledModelSizes();
+        SettingsLivePicker.SetOptions(BuildLiveModelOptions(installed, EffectiveLiveModel), EffectiveLiveModel);
+        SettingsFinalPicker.SetOptions(BuildFinalModelOptions(installed, EffectiveFinalModel, null), EffectiveFinalModel);
+        RebuildMeetingModelPickers();
+        ImportModelPicker.SetOptions(BuildFinalModelOptions(installed, ImportModel, _importAudioDuration), ImportModel);
+        ReprocessModelPicker.SetOptions(BuildFinalModelOptions(installed, ReprocessModel, _reprocessAudioDuration), ReprocessModel);
+        OnPropertyChanged(nameof(EffectiveLiveModel));
+        OnPropertyChanged(nameof(EffectiveMeetingLiveModel));
+    }
+
+    public async Task EnsureRecommendedQualityAsync()
+    {
+        if (_recommendedFinalModel.HasValue) return;
+        try
+        {
+            var hw = await _modelManager.DetectHardwareAsync();
+            _recommendedFinalModel = hw.RecommendedFinalModel;
+            RefreshQualityBindings();
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogDebug(ex, "No se pudo detectar el modelo recomendado para el equipo.");
+        }
+    }
+
+    /// <summary>
+    /// La regla única de modelos para el procesamiento final (grabar, importar y reprocesar):
+    /// elegido, si no recomendado, si no el mejor instalado, si no ninguno.
+    /// </summary>
+    private async Task<ModelResolution> ResolveFinalModelAsync(ModelSize? modelOverride = null)
+    {
+        var hw = await _modelManager.DetectHardwareAsync();
+        var chosen = modelOverride ?? FinalTranscriptionModel ?? hw.RecommendedFinalModel;
+        return TranscriptionQualityPolicy.ResolveFinal(chosen, hw.RecommendedFinalModel, GetInstalledModelSizes());
+    }
+
+    [ObservableProperty]
+    private string _importTitle = string.Empty;
+
+    [ObservableProperty]
+    private LanguageOption? _importLanguage;
+
+    private TimeSpan? _importAudioDuration;
+
+    /// <summary>Modelo de esta importación: preseleccionado con el del ajuste, se puede cambiar solo para esta vez.</summary>
+    [ObservableProperty]
+    private ModelSize _importModel = ModelSize.Qwen3_17B;
+
+    partial void OnImportModelChanged(ModelSize value) => ImportModelPicker.Sync(value);
+
+    [ObservableProperty]
+    private bool _importNeedsModelDownload;
+
+    private string BuildEstimateText(ModelSize model, TimeSpan? audioDuration)
+    {
+        if (audioDuration is { } duration && duration > TimeSpan.Zero)
+        {
+            var minutes = Math.Max(1, (int)Math.Round(TranscriptionQualityPolicy.EstimateProcessing(model, duration).TotalMinutes));
+            return LocFmt("Import_Quality_Estimate", minutes);
+        }
+
+        return LocFmt("Import_Quality_EstimatePerHour", TranscriptionQualityPolicy.MinutesPerAudioHour(model));
+    }
+
+    /// <summary>Las estimaciones dependen de la duración del audio: se rehacen las tarjetas de importar.</summary>
+    private void RefreshImportEstimates() =>
+        ImportModelPicker.SetOptions(
+            BuildFinalModelOptions(SafeInstalledModelSizes(), ImportModel, _importAudioDuration), ImportModel);
+
+    private HashSet<ModelSize> GetInstalledModelSizes() =>
+        _modelManager.GetAvailableModels().Where(m => m.IsDownloaded).Select(m => m.Size).ToHashSet();
+
     [RelayCommand]
     private void OpenImportAudioModal()
     {
         if (IsRecording || IsStartingMeeting)
         {
-            MessageBox.Show(Loc("Msg_Meeting_Active_ImportAudio"),
-                Loc("Msg_Meeting_Active_Title"), MessageBoxButton.OK, MessageBoxImage.Information);
+            NotifyMeetingActive(Loc("Msg_Meeting_Active_ImportAudio"));
             return;
         }
 
         ResetImportAudioState();
         ImportWithDiarization = EnableDiarizationOnTranscription;
+        ImportLanguage = SelectedLanguage;
+        ImportModel = EffectiveFinalModel;
+        RefreshImportEstimates();
         IsImportAudioModalOpen = true;
+        InitializeImportQualityAsync().SafeFireAndForget(_logger, "Import_InitQuality");
     }
 
     [RelayCommand]
@@ -1031,8 +1446,24 @@ public partial class MainViewModel : ObservableObject
         ResetImportAudioState();
     }
 
+    /// <summary>Si el usuario no ha elegido modelo, se preselecciona el que recomienda el equipo.</summary>
+    private async Task InitializeImportQualityAsync()
+    {
+        if (FinalTranscriptionModel.HasValue) return;
+
+        await EnsureRecommendedQualityAsync();
+        if (IsImportAudioModalOpen && !HasSelectedImportAudioFile)
+        {
+            ImportModel = EffectiveFinalModel;
+        }
+    }
+
     private void ResetImportAudioState(bool clearError = true)
     {
+        _importAudioDuration = null;
+        ImportTitle = string.Empty;
+        ImportNeedsModelDownload = false;
+        RefreshImportEstimates();
         SelectedImportAudioFilePath = null;
         SelectedImportAudioFileName = string.Empty;
         SelectedImportAudioFileSizeText = string.Empty;
@@ -1091,6 +1522,10 @@ public partial class MainViewModel : ObservableObject
         }
 
         SelectedImportAudioDurationText = TryGetAudioDurationString(filePath);
+        ImportTitle = System.IO.Path.GetFileNameWithoutExtension(filePath);
+        _importAudioDuration = TryGetAudioDuration(filePath);
+        ImportNeedsModelDownload = false;
+        RefreshImportEstimates();
     }
 
     private static string FormatFileSize(long bytes)
@@ -1145,117 +1580,57 @@ public partial class MainViewModel : ObservableObject
         }
 
         var sourcePath = SelectedImportAudioFilePath;
-        var duration = TryGetAudioDuration(sourcePath);
-        var fileNameWithoutExt = System.IO.Path.GetFileNameWithoutExtension(sourcePath);
+        var duration = _importAudioDuration ?? TryGetAudioDuration(sourcePath);
+        var title = string.IsNullOrWhiteSpace(ImportTitle)
+            ? System.IO.Path.GetFileNameWithoutExtension(sourcePath)
+            : ImportTitle.Trim();
+        var languageMode = (ImportLanguage ?? SelectedLanguage)?.Mode.ToString();
 
-        // Cerrar modal
+        // La reunión solo se crea si hay un modelo con el que transcribir (F5): primero se resuelve el modelo
+        ModelResolution resolution;
+        try
+        {
+            resolution = await ResolveFinalModelAsync(ImportModel);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogError(ex, "No se pudo resolver el modelo de transcripción para importar '{Path}'.", sourcePath);
+            ImportAudioErrorMessage = LocFmt("Msg_Import_Audio_Error", ex.Message);
+            return;
+        }
+
+        if (!resolution.HasModel)
+        {
+            ImportAudioErrorMessage = Loc("Import_NoModel");
+            ImportNeedsModelDownload = true;
+            return;
+        }
+
+        // Cerrar el diálogo y crear la reunión
         IsImportAudioModalOpen = false;
         ResetImportAudioState();
 
         try
         {
+            var finalModelToUse = resolution.Model!.Value.ToString();
+
             // 1. Crear reunión a través de MeetingService
             var meeting = await _meetingService.CreateImportedMeetingAsync(
-                title: fileNameWithoutExt,
+                title: title,
                 sourceAudioFilePath: sourcePath,
                 audioDuration: duration,
-                language: SelectedLanguage?.Mode.ToString());
+                language: languageMode);
 
             // 2. Registrar en la lista de reuniones guardadas inmediatamente
-            var historyItem = SavedMeetings.FirstOrDefault(m => m.Id == meeting.Id);
-            if (historyItem == null)
-            {
-                historyItem = new MeetingHistoryItemViewModel(meeting);
-                SavedMeetings.Insert(0, historyItem);
-            }
+            var historyItem = FindHistoryItem(meeting.Id) ?? AddOrReplaceHistoryItem(meeting);
             SelectedHistoricalMeeting = historyItem;
 
-            // 3. Mostrar inmediatamente en la vista de historial
-            SelectedNavigationTab = 1;
-
+            // 3. Abrir la reunión: la página muestra la banda de progreso
             OnPropertyChanged(nameof(HasCurrentMeeting));
             OnPropertyChanged(nameof(CanOpenMeetingFolder));
             OnPropertyChanged(nameof(CanExportMeeting));
 
-            // 4. Determinar modelo definitivo (Two-Pass)
-            string? finalModelToUse = null;
-            var finalOption = SelectedFinalModel;
-            if (finalOption != null)
-            {
-                if (finalOption.IsSameAsLive)
-                {
-                    finalModelToUse = _transcriptionService.CurrentModel.ToString();
-                }
-                else if (finalOption.IsAutomatic)
-                {
-                    var hw = await _modelManager.DetectHardwareAsync();
-                    finalModelToUse = hw.RecommendedFinalModel.ToString();
-                }
-                else if (finalOption.ModelSize.HasValue)
-                {
-                    finalModelToUse = finalOption.ModelSize.Value.ToString();
-                }
-            }
-
-            // 5. Validar disponibilidad de modelos ASR sin descarga automática
-            var availableAsr = _modelManager.GetAvailableModels();
-            if (!availableAsr.Any(m => m.IsDownloaded))
-            {
-                if (Application.Current != null)
-                {
-                    var result = MessageBox.Show(
-                        "No hay ningún modelo ASR instalado en el sistema.\n\n" +
-                        "Requisito mínimo: disponer de al menos un modelo ASR instalado para poder transcribir audio.\n\n" +
-                        "¿Desea abrir el Gestor de Modelos para descargarlo?",
-                        "Modelo ASR no instalado",
-                        MessageBoxButton.YesNo,
-                        MessageBoxImage.Warning);
-
-                    if (result == MessageBoxResult.Yes)
-                    {
-                        OpenModelManager();
-                    }
-                }
-                return;
-            }
-
-            if (!string.IsNullOrEmpty(finalModelToUse) && Enum.TryParse<ModelSize>(finalModelToUse, true, out var reqSize))
-            {
-                if (!_modelManager.IsModelDownloaded(reqSize))
-                {
-                    var alt = availableAsr.FirstOrDefault(m => m.IsDownloaded);
-                    if (alt != null)
-                    {
-                        if (Application.Current == null)
-                        {
-                            finalModelToUse = alt.Size.ToString();
-                        }
-                        else
-                        {
-                            var result = MessageBox.Show(
-                                $"El modelo seleccionado '{reqSize}' no está instalado.\n\n" +
-                                $"Está disponible el modelo alternativo '{alt.Name}'.\n\n" +
-                                $"¿Desea utilizar '{alt.Name}' para transcribir el audio importado?\n\n" +
-                                $"(Seleccione 'No' para abrir el Gestor de Modelos)",
-                                "Modelo no instalado",
-                                MessageBoxButton.YesNo,
-                                MessageBoxImage.Question);
-
-                            if (result == MessageBoxResult.Yes)
-                            {
-                                finalModelToUse = alt.Size.ToString();
-                            }
-                            else
-                            {
-                                OpenModelManager();
-                                return;
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 6. Lanzar procesamiento final en segundo plano según opción seleccionada
+            // 4. Lanzar procesamiento final en segundo plano según opción seleccionada
             var processingMode = ImportWithDiarization
                 ? ProcessingMode.TranscriptionAndDiarization
                 : ProcessingMode.TranscriptionOnly;
@@ -1264,15 +1639,20 @@ public partial class MainViewModel : ObservableObject
             EnableDiarizationOnTranscription = ImportWithDiarization;
             SaveCurrentUserSettings();
 
-            StatusMessage = $"Reunión '{meeting.Title}' importada. Procesando ({processingMode}) en segundo plano...";
+            var modelName = _modelManager.GetAvailableModels().FirstOrDefault(m => m.Size == resolution.Model)?.Name
+                            ?? finalModelToUse;
+            StatusMessage = resolution.IsFallback
+                ? LocFmt("Import_Fallback_Notice", modelName)
+                : $"Reunión '{meeting.Title}' importada. Procesando ({processingMode}) en segundo plano...";
             var bgTask = _meetingProcessingService.EnqueueOrProcessAsync(meeting.Id, finalModelToUse, processingMode);
             CurrentProcessingTask = bgTask;
+
+            await OpenMeetingAsync(historyItem);
         }
         catch (Exception ex)
         {
             _logger?.LogError(ex, "Error al importar el archivo de audio '{Path}'.", sourcePath);
-            MessageBox.Show(LocFmt("Msg_Import_Audio_Error", ex.Message),
-                Loc("Msg_Import_Audio_Error_Title"), MessageBoxButton.OK, MessageBoxImage.Error);
+            NotifyProblem(Loc("Msg_Banner_Import_Audio_Failed"), ex.Message);
         }
     }
 
@@ -1302,8 +1682,7 @@ public partial class MainViewModel : ObservableObject
     {
         if (IsRecording || IsStartingMeeting)
         {
-            MessageBox.Show(Loc("Msg_Meeting_Active_ImportTranscript"),
-                Loc("Msg_Meeting_Active_Title"), MessageBoxButton.OK, MessageBoxImage.Information);
+            NotifyMeetingActive(Loc("Msg_Meeting_Active_ImportTranscript"));
             return;
         }
 
@@ -1401,130 +1780,112 @@ public partial class MainViewModel : ObservableObject
                 sourceTranscriptFilePath: sourcePath);
 
             // 2. Registrar en la lista de reuniones guardadas inmediatamente
-            var historyItem = SavedMeetings.FirstOrDefault(m => m.Id == meeting.Id);
-            if (historyItem == null)
-            {
-                historyItem = new MeetingHistoryItemViewModel(meeting);
-                SavedMeetings.Insert(0, historyItem);
-            }
+            var historyItem = FindHistoryItem(meeting.Id) ?? AddOrReplaceHistoryItem(meeting);
             SelectedHistoricalMeeting = historyItem;
 
             // 3. Mostrar inmediatamente en la vista de historial
-            SelectedNavigationTab = 1;
+            SelectedNavigationTab = HomePageTab;
 
             OnPropertyChanged(nameof(HasCurrentMeeting));
             OnPropertyChanged(nameof(CanOpenMeetingFolder));
             OnPropertyChanged(nameof(CanExportMeeting));
 
-            StatusMessage = $"Transcripción '{meeting.Title}' importada correctamente. {meeting.Transcript.Count} segmentos cargados.";
+            Notify($"Transcripción '{meeting.Title}' importada correctamente. {meeting.Transcript.Count} segmentos cargados.");
         }
         catch (System.IO.InvalidDataException ex)
         {
             _logger?.LogWarning(ex, "Archivo de transcripción inválido o vacío: '{Path}'.", sourcePath);
-            MessageBox.Show(ex.Message,
-                Loc("Msg_Import_Transcript_Invalid_Title"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            NotifyWarning(ex.Message);
         }
         catch (Exception ex)
         {
             _logger?.LogError(ex, "Error al importar la transcripción '{Path}'.", sourcePath);
-            MessageBox.Show(LocFmt("Msg_Import_Transcript_Error", ex.Message),
-                Loc("Msg_Import_Audio_Error_Title"), MessageBoxButton.OK, MessageBoxImage.Error);
+            NotifyProblem(Loc("Msg_Banner_Import_Transcript_Failed"), ex.Message);
         }
     }
 
     // Ajustes Globales (Whisper, OpenRouter AI, Tema)
 
-    [ObservableProperty]
-    private bool _isGlobalSettingsModalOpen;
+    // =========================================================================
+    // AJUSTES COMO PÁGINA (Fase 2 · paso 6)
+    // =========================================================================
+
+    /// <summary>Página de Ajustes.</summary>
+    public const int SettingsPageTab = 2;
+
+    public const int SettingsSectionGeneral = 0;
+    public const int SettingsSectionRecording = 1;
+    public const int SettingsSectionTranscription = 2;
+    public const int SettingsSectionAi = 3;
+    public const int SettingsSectionVocabulary = 4;
+    public const int SettingsSectionPrivacy = 5;
+    public const int SettingsSectionAbout = 6;
 
     [ObservableProperty]
-    private bool _isOpenedFromGlobalSettings;
+    private int _settingsSection;
+
+    private int _tabBeforeSettings = HomePageTab;
+
+    public bool IsSettingsPage => SelectedNavigationTab == SettingsPageTab;
+
+    /// <summary>Abre Ajustes, directamente en una sección.</summary>
+    public void ShowSettingsSection(int section)
+    {
+        if (SelectedNavigationTab != SettingsPageTab)
+        {
+            _tabBeforeSettings = SelectedNavigationTab;
+        }
+
+        switch (section)
+        {
+            case SettingsSectionTranscription:
+                PrepareModelCatalog();
+                break;
+            case SettingsSectionAi:
+                PrepareAiConfig();
+                break;
+            case SettingsSectionVocabulary:
+                VocabularyManager.RefreshTerms();
+                break;
+        }
+
+        SettingsSection = section;
+        SelectedNavigationTab = SettingsPageTab;
+    }
 
     [RelayCommand]
     private void OpenGlobalSettings()
     {
         CheckConfiguredApiKey();
-        IsGlobalSettingsModalOpen = true;
+        ShowSettingsSection(SettingsSectionGeneral);
     }
 
     [RelayCommand]
-    private void CloseGlobalSettings()
+    private void CloseSettings()
     {
-        IsGlobalSettingsModalOpen = false;
+        SaveCurrentUserSettings();
+        SelectedNavigationTab = _tabBeforeSettings == SettingsPageTab ? HomePageTab : _tabBeforeSettings;
     }
 
     [RelayCommand]
-    private void OpenModelManagerFromSettings()
+    private void SelectSettingsSection(object? param)
     {
-        IsOpenedFromGlobalSettings = true;
-        IsGlobalSettingsModalOpen = false;
-        OpenModelManager();
-    }
-
-    [RelayCommand]
-    private void OpenAiConfigFromSettings()
-    {
-        IsOpenedFromGlobalSettings = true;
-        IsGlobalSettingsModalOpen = false;
-        OpenAiConfig();
-    }
-
-    [ObservableProperty]
-    private bool _isVocabularyModalOpen;
-
-    [RelayCommand]
-    private void OpenVocabularyFromSettings()
-    {
-        IsOpenedFromGlobalSettings = true;
-        IsGlobalSettingsModalOpen = false;
-        VocabularyManager.RefreshTerms();
-        IsVocabularyModalOpen = true;
-    }
-
-    [RelayCommand]
-    private void CloseVocabularyModal()
-    {
-        IsVocabularyModalOpen = false;
-        if (IsOpenedFromGlobalSettings)
+        var section = param switch
         {
-            IsOpenedFromGlobalSettings = false;
-            IsGlobalSettingsModalOpen = true;
-        }
+            int i => i,
+            string s when int.TryParse(s, out var parsed) => parsed,
+            _ => SettingsSection
+        };
+        ShowSettingsSection(Math.Clamp(section, SettingsSectionGeneral, SettingsSectionAbout));
     }
 
     [RelayCommand]
-    private void OpenPrivacySettingsFromSettings()
-    {
-        IsOpenedFromGlobalSettings = true;
-        IsGlobalSettingsModalOpen = false;
-        IsPrivacySettingsModalOpen = true;
-    }
-
-    [RelayCommand]
-    private void OpenPrivacySettings()
-    {
-        IsPrivacySettingsModalOpen = true;
-    }
-
-    [RelayCommand]
-    private void ClosePrivacySettingsModal()
-    {
-        IsPrivacySettingsModalOpen = false;
-        if (IsOpenedFromGlobalSettings)
-        {
-            IsOpenedFromGlobalSettings = false;
-            IsGlobalSettingsModalOpen = true;
-        }
-    }
+    private void OpenPrivacySettings() => ShowSettingsSection(SettingsSectionPrivacy);
 
     // Catálogo y Gestión Explícita de Modelos Whisper
     public ObservableCollection<WhisperModelCardViewModel> ModelCatalog { get; } = new();
 
-    [ObservableProperty]
-    private bool _isModelManagerModalOpen;
-
-    [RelayCommand]
-    private void OpenModelManager()
+    private void PrepareModelCatalog()
     {
         if (string.IsNullOrWhiteSpace(FirstRunHardwareSummary))
         {
@@ -1533,9 +1894,12 @@ public partial class MainViewModel : ObservableObject
                 try
                 {
                     var hw = await _modelManager.DetectHardwareAsync();
+                    var available = _modelManager.GetAvailableModels();
+                    var liveName = available.FirstOrDefault(m => m.Size == hw.RecommendedLiveModel)?.Name ?? hw.RecommendedLiveModel.ToString();
+                    var finalName = available.FirstOrDefault(m => m.Size == hw.RecommendedFinalModel)?.Name ?? hw.RecommendedFinalModel.ToString();
                     Application.Current.Dispatcher.Invoke(() =>
                     {
-                        FirstRunHardwareSummary = $"CPU con {hw.CpuLogicalCores} núcleos y {hw.TotalRamGb:F0} GB de RAM. Recomendado en vivo: {hw.RecommendedLiveModel} | Final: {hw.RecommendedFinalModel}.";
+                        FirstRunHardwareSummary = $"CPU con {hw.CpuLogicalCores} núcleos y {hw.TotalRamGb:F0} GB de RAM. Recomendado en vivo: {liveName} | Final: {finalName}.";
                     });
                 }
                 catch
@@ -1545,64 +1909,26 @@ public partial class MainViewModel : ObservableObject
             }).SafeFireAndForget(_logger, "OpenModelManager_DetectHardware");
         }
         RefreshModelCatalog();
-        IsModelManagerModalOpen = true;
     }
 
     [RelayCommand]
-    private void CloseModelManager()
-    {
-        IsModelManagerModalOpen = false;
-        if (IsOpenedFromGlobalSettings)
-        {
-            IsOpenedFromGlobalSettings = false;
-            IsGlobalSettingsModalOpen = true;
-        }
-    }
+    private void OpenModelManager() => ShowSettingsSection(SettingsSectionTranscription);
 
-    // Modal: Acerca de DictaMeeting
-    [ObservableProperty]
-    private bool _isAboutModalOpen;
+    // Acerca de DictaMeeting (sección de Ajustes)
+    public string AppVersionText => $"Versión {AppVersionNumber}";
 
-    public string AppVersionText
+    public string AppVersionShortText => $"v{AppVersionNumber}";
+
+    /// <summary>
+    /// Versión con dos cifras (MAYOR.MENOR, p. ej. «2.0»), el formato de numeración desde la 2.0.
+    /// AssemblyVersion lleva cuatro cifras por exigencia de .NET; las dos últimas siempre son 0.
+    /// </summary>
+    public static string AppVersionNumber
     {
         get
         {
-            var version = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
-            if (version == null) return "Versión 1.6.0";
-            return version.Revision > 0
-                ? $"Versión {version.Major}.{version.Minor}.{version.Build} r{version.Revision}"
-                : $"Versión {version.Major}.{version.Minor}.{version.Build}";
-        }
-    }
-
-    public string AppVersionShortText
-    {
-        get
-        {
-            var version = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
-            if (version == null) return "v1.6.0";
-            return version.Revision > 0
-                ? $"v{version.Major}.{version.Minor}.{version.Build}r{version.Revision}"
-                : $"v{version.Major}.{version.Minor}.{version.Build}";
-        }
-    }
-
-    [RelayCommand]
-    private void OpenAboutFromSettings()
-    {
-        IsOpenedFromGlobalSettings = true;
-        IsGlobalSettingsModalOpen = false;
-        IsAboutModalOpen = true;
-    }
-
-    [RelayCommand]
-    private void CloseAboutModal()
-    {
-        IsAboutModalOpen = false;
-        if (IsOpenedFromGlobalSettings)
-        {
-            IsOpenedFromGlobalSettings = false;
-            IsGlobalSettingsModalOpen = true;
+            var version = typeof(MainViewModel).Assembly.GetName().Version;
+            return version == null ? "2.0" : $"{version.Major}.{version.Minor}";
         }
     }
 
@@ -1671,6 +1997,7 @@ public partial class MainViewModel : ObservableObject
     private string _historySearchQuery = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasNoMeetings))]
     private bool _isLoadingHistory;
 
     [ObservableProperty]
@@ -1719,11 +2046,11 @@ public partial class MainViewModel : ObservableObject
         try
         {
             await _repository.SaveMeetingAsync(SelectedHistoricalMeeting.Meeting, CancellationToken.None);
-            StatusMessage = $"Título de la reunión actualizado a '{newTitle}'.";
+            Notify($"Título de la reunión actualizado a '{newTitle}'.");
         }
         catch (Exception ex)
         {
-            StatusMessage = $"Error al guardar el nuevo título: {ex.Message}";
+            NotifyProblem(Loc("Msg_Banner_Title_Save_Failed"), ex.Message);
         }
         finally
         {
@@ -1756,21 +2083,13 @@ public partial class MainViewModel : ObservableObject
         // Validar si la reunión está actualmente grabando o en procesamiento activo
         if (_meetingService.CurrentMeeting?.Id == target.Id && (IsRecording || IsStartingMeeting))
         {
-            MessageBox.Show(
-                Loc("DeleteMeeting_Error_ActiveRecording"),
-                Loc("DeleteMeeting_Modal_Title"),
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+            NotifyWarning(Loc("DeleteMeeting_Error_ActiveRecording"));
             return;
         }
 
         if (_meetingProcessingService.IsProcessing && _meetingProcessingService.CurrentMeetingId == target.Id)
         {
-            MessageBox.Show(
-                Loc("DeleteMeeting_Error_Processing"),
-                Loc("DeleteMeeting_Modal_Title"),
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+            NotifyWarning(Loc("DeleteMeeting_Error_Processing"));
             return;
         }
 
@@ -1836,17 +2155,16 @@ public partial class MainViewModel : ObservableObject
             await _repository.DeleteMeetingAsync(meetingId);
 
             // 3. Si era la reunión abierta en el espacio de trabajo, limpiar el workspace
+            //    sin salir de la pantalla en la que está el usuario
             if (wasCurrentInWorkspace)
             {
+                var page = SelectedNavigationTab;
                 CreateNewMeeting();
+                SelectedNavigationTab = page == MeetingPageTab ? HomePageTab : page;
             }
 
             // 4. Actualizar la colección de reuniones del historial
-            var found = SavedMeetings.FirstOrDefault(m => m.Id == meetingId);
-            if (found != null)
-            {
-                SavedMeetings.Remove(found);
-            }
+            RemoveHistoryItem(meetingId);
 
             // 5. Actualizar la reunión seleccionada en la vista previa
             if (SelectedHistoricalMeeting?.Id == meetingId)
@@ -1856,7 +2174,7 @@ public partial class MainViewModel : ObservableObject
 
             IsDeleteMeetingModalOpen = false;
             MeetingToDelete = null;
-            StatusMessage = LocFmt("DeleteMeeting_Success_Status", meetingTitle);
+            Notify(LocFmt("DeleteMeeting_Success_Status", meetingTitle));
         }
         catch (Exception ex)
         {
@@ -2054,13 +2372,26 @@ public partial class MainViewModel : ObservableObject
                 ? loc["Meeting_Participant_Single"]
                 : string.Format(loc["Meeting_Participant_Multiple"], partCount);
 
-            var langStr = SelectedLanguage?.DisplayName ?? "Español";
+            // Una reunión terminada muestra su propio idioma, no el ajuste actual (U6)
+            string? langStr;
+            if (IsOpenMeetingCompleted)
+            {
+                langStr = string.IsNullOrWhiteSpace(m.Language)
+                    ? null
+                    : AvailableLanguages.FirstOrDefault(l => string.Equals(l.Mode.ToString(), m.Language, StringComparison.OrdinalIgnoreCase))?.DisplayName ?? m.Language;
+            }
+            else
+            {
+                langStr = SelectedLanguage?.DisplayName ?? "Español";
+            }
 
             var stateStr = IsOpenMeetingCompleted
                 ? loc["Meeting_Status_Completed"]
                 : (IsRecording ? loc["Meeting_Status_Recording"] : loc["Meeting_Status_Prepared"]);
 
-            return $"{dateStr} · {timeRange} · {partStr} · {stateStr} · {langStr}";
+            var parts = new List<string> { dateStr, timeRange, partStr, stateStr };
+            if (!string.IsNullOrWhiteSpace(langStr)) parts.Add(langStr);
+            return string.Join(" · ", parts);
         }
     }
 
@@ -2166,6 +2497,96 @@ public partial class MainViewModel : ObservableObject
         set => _isUserSeekingAudio = value;
     }
 
+    private static readonly double[] PlaybackRates = { 1.0, 1.25, 1.5, 2.0 };
+
+    /// <summary>Capturas de pantalla de la reunión abierta.</summary>
+    public MeetingScreenshotsViewModel Screenshots { get; } = new();
+
+    private IReadOnlyList<SpeakerSpan> _speakerStrip = Array.Empty<SpeakerSpan>();
+
+    /// <summary>Tramos de «quién habla» bajo la línea de tiempo del reproductor.</summary>
+    public IReadOnlyList<SpeakerSpan> SpeakerStrip
+    {
+        get => _speakerStrip;
+        private set
+        {
+            _speakerStrip = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public double AudioPlaybackRate => _audioPlayerService.PlaybackRate;
+
+    public string AudioPlaybackRateText =>
+        string.Create(System.Globalization.CultureInfo.CurrentCulture, $"{_audioPlayerService.PlaybackRate:0.##}×");
+
+    /// <summary>Alterna entre 1×, 1,25×, 1,5× y 2×.</summary>
+    [RelayCommand]
+    public void CyclePlaybackSpeed()
+    {
+        var current = _audioPlayerService.PlaybackRate;
+        var next = PlaybackRates.FirstOrDefault(r => r > current + 0.001);
+        _audioPlayerService.PlaybackRate = next > 0 ? next : PlaybackRates[0];
+        OnPropertyChanged(nameof(AudioPlaybackRate));
+        OnPropertyChanged(nameof(AudioPlaybackRateText));
+    }
+
+    /// <summary>Lleva el audio al instante de una captura.</summary>
+    [RelayCommand]
+    public void SeekToScreenshot(ScreenshotItemViewModel? shot)
+    {
+        if (shot == null || !HasPlayerAudio) return;
+
+        _audioPlayerService.Seek(shot.Time);
+        Screenshots.Select(shot);
+        _transcriptAudioSyncService.UpdateActiveSegment(shot.Time);
+        _isUserSeekingAudio = false;
+        AudioSliderValue = _audioPlayerService.Position.TotalSeconds;
+        OnPropertyChanged(nameof(AudioPosition));
+        OnPropertyChanged(nameof(AudioPositionText));
+    }
+
+    /// <summary>
+    /// Atajos del reproductor (Espacio, ←, →). El llamante garantiza que el foco no está en un campo de texto.
+    /// Devuelve true si la tecla se ha consumido.
+    /// </summary>
+    public bool TryHandlePlayerShortcut(System.Windows.Input.Key key)
+    {
+        if (!IsMeetingPage || !HasPlayerAudio) return false;
+
+        switch (key)
+        {
+            case System.Windows.Input.Key.Space:
+                TogglePlayPauseAudio();
+                return true;
+            case System.Windows.Input.Key.Left:
+                SkipBackAudio();
+                return true;
+            case System.Windows.Input.Key.Right:
+                SkipForwardAudio();
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private void LoadReviewTimeline(Meeting meeting)
+    {
+        var duration = meeting.Duration;
+        Screenshots.Load(HasPlayerAudio || meeting.State == MeetingState.Completed ? MeetingFolderPath : null, duration);
+
+        foreach (var seg in TranscriptSegments)
+        {
+            seg.HasScreenshot = ReviewTimeline.AnyWithin(Screenshots.Times, seg.StartTime, seg.EndTime);
+        }
+
+        SpeakerStrip = ReviewTimeline.BuildSpeakerSpans(TranscriptSegments, duration);
+        if (WorkspaceRightTab == 2 && !Screenshots.HasScreenshots) WorkspaceRightTab = 0;
+        _audioPlayerService.PlaybackRate = 1.0;
+        OnPropertyChanged(nameof(AudioPlaybackRate));
+        OnPropertyChanged(nameof(AudioPlaybackRateText));
+    }
+
     public event EventHandler<TranscriptSegmentViewModel>? RequestScrollToSegment;
 
     [RelayCommand]
@@ -2246,6 +2667,8 @@ public partial class MainViewModel : ObservableObject
             AudioSliderValue = _audioPlayerService.Position.TotalSeconds;
         }
 
+        Screenshots.UpdatePosition(_audioPlayerService.Position);
+
         bool changed = _transcriptAudioSyncService.UpdateActiveSegment(_audioPlayerService.Position);
         if (changed)
         {
@@ -2271,6 +2694,14 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(AudioDuration));
         OnPropertyChanged(nameof(AudioSliderMaximum));
         OnPropertyChanged(nameof(AudioPositionText));
+
+        // La duración real del audio puede diferir de la guardada: recolocar marcas y franja de voces
+        var realDuration = _audioPlayerService.Duration;
+        if (realDuration > TimeSpan.Zero)
+        {
+            Screenshots.SetDuration(realDuration);
+            SpeakerStrip = ReviewTimeline.BuildSpeakerSpans(TranscriptSegments, realDuration);
+        }
     }
 
     private void OnAudioPlayerMediaEnded(object? sender, EventArgs e)
@@ -2371,6 +2802,9 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private void SelectWorkspaceRightTab1() => WorkspaceRightTab = 1;
 
+    [RelayCommand]
+    private void SelectWorkspaceRightTab2() => WorkspaceRightTab = 2;
+
     public MainViewModel(
         IMeetingService meetingService,
         IDocumentExporter documentExporter,
@@ -2391,7 +2825,8 @@ public partial class MainViewModel : ObservableObject
         ILiveSummaryModelManager? liveSummaryModelManager = null,
         IVocabularyService? vocabularyService = null,
         IAudioPlayerService? audioPlayerService = null,
-        ITranscriptAudioSyncService? transcriptAudioSyncService = null)
+        ITranscriptAudioSyncService? transcriptAudioSyncService = null,
+        ScreenCaptureViewModel? screenCapture = null)
     {
         _meetingService = meetingService;
         _documentExporter = documentExporter;
@@ -2407,9 +2842,24 @@ public partial class MainViewModel : ObservableObject
         _secureStorage = secureStorage;
         _userSettingsService = userSettingsService ?? new UserSettingsService();
         _logger = logger;
+        DictaMeeting.App.Services.ThemeManager.ThemeChanged += OnThemeManagerChanged;
         _vocabularyService = vocabularyService ?? new VocabularyService();
         VocabularyManager = new VocabularyManagerViewModel(_vocabularyService);
         _vocabularyService.VocabularyChanged += (s, e) => OnPropertyChanged(nameof(VocabularyCount));
+
+        // Capturas periódicas de una ventana durante la grabación (función opcional)
+        var windowEnumeration = new DictaMeeting.ScreenCapture.Windows.Win32WindowEnumerationService();
+        ScreenCapture = screenCapture ?? new ScreenCaptureViewModel(
+            new DictaMeeting.ScreenCapture.Services.ScreenshotSessionService(
+                new DictaMeeting.ScreenCapture.Capture.WindowsGraphicsCaptureService(),
+                windowEnumeration,
+                new DictaMeeting.ScreenCapture.Detection.FrameChangeDetector(),
+                new DictaMeeting.ScreenCapture.Storage.ScreenshotStorageService()),
+            windowEnumeration,
+            _userSettingsService);
+
+        Layout = new WorkspaceLayoutViewModel(SaveCurrentUserSettings);
+        InitializeAiModelLists();
 
         _audioPlayerService = audioPlayerService ?? new AudioPlayerService();
         _transcriptAudioSyncService = transcriptAudioSyncService ?? new TranscriptAudioSyncService();
@@ -2612,6 +3062,8 @@ public partial class MainViewModel : ObservableObject
             Description = "Máxima calidad de transcripción."
         });
 
+        UpdateTranscriptionModelAvailability(_modelManager.GetAvailableModels());
+
         _isLoadingSettings = true;
         try
         {
@@ -2679,6 +3131,16 @@ public partial class MainViewModel : ObservableObject
                 }
             }
 
+            if (TranscriptionQualityPolicy.ParseSavedFinalModel(savedSettings.FinalTranscriptionModel, savedSettings.FinalTranscriptionQuality) is { } savedFinalModel)
+            {
+                FinalTranscriptionModel = savedFinalModel;
+            }
+
+            if (TranscriptionQualityPolicy.ParseSavedLiveModel(savedSettings.LiveTranscriptionModel) is { } savedLiveModel)
+            {
+                LiveTranscriptionModel = savedLiveModel;
+            }
+
             if (!string.IsNullOrEmpty(savedSettings.SelectedLanguage))
             {
                 var matched = AvailableLanguages.FirstOrDefault(l => l.Mode.ToString() == savedSettings.SelectedLanguage);
@@ -2688,9 +3150,18 @@ public partial class MainViewModel : ObservableObject
                 }
             }
 
-            if (savedSettings.IsDarkMode != IsDarkMode)
+            // Apariencia: Sistema por defecto. Quien ya había elegido el modo oscuro lo conserva.
+            var savedTheme = !string.IsNullOrEmpty(savedSettings.ThemeMode)
+                ? savedSettings.ThemeMode
+                : (savedSettings.IsDarkMode ? nameof(DictaMeeting.App.Services.ThemeMode.Dark) : nameof(DictaMeeting.App.Services.ThemeMode.System));
+            if (ThemeMode == savedTheme)
             {
-                IsDarkMode = savedSettings.IsDarkMode;
+                DictaMeeting.App.Services.ThemeManager.SetMode(Enum.Parse<DictaMeeting.App.Services.ThemeMode>(savedTheme, true));
+                IsDarkMode = DictaMeeting.App.Services.ThemeManager.IsDarkMode;
+            }
+            else
+            {
+                ThemeMode = savedTheme;
             }
 
             if (!string.IsNullOrEmpty(savedSettings.UiLanguage))
@@ -2705,7 +3176,6 @@ public partial class MainViewModel : ObservableObject
 
             // Cargar configuración de Servidor Personalizado
             CustomAiEndpoint = savedSettings.CustomAiEndpoint ?? string.Empty;
-            CustomAiModel = savedSettings.CustomAiModel ?? string.Empty;
             SelectedAiConfigProvider = !string.IsNullOrWhiteSpace(savedSettings.SelectedAiConfigProvider)
                 ? savedSettings.SelectedAiConfigProvider
                 : "OpenRouter";
@@ -2715,7 +3185,9 @@ public partial class MainViewModel : ObservableObject
             HasSeenRecordingNotice = savedSettings.HasSeenRecordingNotice;
             FirstRunModelsPromptCompleted = savedSettings.FirstRunModelsPromptCompleted;
 
-            // Cargar ubicación de almacenamiento de modelos
+            // Cargar preferencias de capturas de pantalla de ventana
+            ScreenCapture.LoadFrom(savedSettings);
+            Layout.LoadFrom(savedSettings);
             CurrentModelsDirectory = savedSettings.EffectiveModelsDirectory;
             EditableModelsDirectory = CurrentModelsDirectory;
             IsCustomModelsDirectory = savedSettings.IsCustomModelsDirectory;
@@ -2740,23 +3212,8 @@ public partial class MainViewModel : ObservableObject
                 ModelsDirectoryWarningMessage = string.Empty;
             }
 
-            // Opciones de Modelos de IA (OpenRouter y Servidor Personalizado)
-            AvailableAiModels.Clear();
-            var aiModels = _aiActaService.GetRecommendedModels();
-            foreach (var model in aiModels)
-            {
-                AvailableAiModels.Add(model);
-            }
-
-            if (!string.IsNullOrWhiteSpace(savedSettings.SelectedAiModelId))
-            {
-                SelectedAiModel = AvailableAiModels.FirstOrDefault(m => m.Id == savedSettings.SelectedAiModelId)
-                                  ?? AvailableAiModels.FirstOrDefault();
-            }
-            else
-            {
-                SelectedAiModel = AvailableAiModels.FirstOrDefault();
-            }
+            // Modelos de IA para actas (listas de OpenRouter y del servidor personalizado)
+            LoadAiModelSettings(savedSettings);
 
             // Opciones de Niveles de Detalle del Acta
             AvailableDetailLevels.Add(ActaDetailLevel.Breve);
@@ -2772,6 +3229,9 @@ public partial class MainViewModel : ObservableObject
         {
             _isLoadingSettings = false;
         }
+
+        // Los desplegables se rehacen con los modelos guardados (pueden no estar en la lista inicial)
+        RefreshAllModelOptions();
 
         DictaMeeting.App.Services.LocalizationManager.Instance.CultureChanged += _ =>
         {
@@ -2800,7 +3260,7 @@ public partial class MainViewModel : ObservableObject
             OnPropertyChanged(nameof(TranscriptHeaderSubtitle));
             CheckConfiguredApiKey();
 
-            foreach (var item in SavedMeetings)
+            foreach (var item in _allSavedMeetings)
             {
                 item.RefreshStatus();
             }
@@ -2820,7 +3280,8 @@ public partial class MainViewModel : ObservableObject
             var modelInfo = available.FirstOrDefault(m => m.Size == hw.RecommendedLiveModel);
             var modelName = modelInfo?.Name ?? hw.RecommendedLiveModel.ToString();
             var modelMb = modelInfo != null && modelInfo.FileSizeBytes > 0 ? $" (~{modelInfo.FileSizeBytes / 1_000_000} MB)" : "";
-            FirstRunHardwareSummary = $"CPU con {hw.CpuLogicalCores} núcleos y {hw.TotalRamGb:F0} GB de RAM. Recomendado en vivo: {modelName}{modelMb} | Final: {hw.RecommendedFinalModel}.";
+            var finalName = available.FirstOrDefault(m => m.Size == hw.RecommendedFinalModel)?.Name ?? hw.RecommendedFinalModel.ToString();
+            FirstRunHardwareSummary = $"CPU con {hw.CpuLogicalCores} núcleos y {hw.TotalRamGb:F0} GB de RAM. Recomendado en vivo: {modelName}{modelMb} | Final: {finalName}.";
 
             // Comprobar preferencia persistida de primer arranque
             var savedSettings = _userSettingsService?.LoadSettings() ?? new UserSettings();
@@ -3147,7 +3608,7 @@ public partial class MainViewModel : ObservableObject
             SaveCurrentUserSettings();
 
             RefreshModelCatalog();
-            StatusMessage = "Modelos básicos listos para usar sin conexión.";
+            Notify("Modelos básicos listos para usar sin conexión.");
 
             await Task.Delay(1200);
 
@@ -3306,6 +3767,7 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(AudioSourcesToolTip));
         OnPropertyChanged(nameof(CanMuteMicrophoneDuringRecording));
         SaveCurrentUserSettings();
+        SyncPreparationAudioMonitoring(restart: true);
     }
 
     partial void OnCaptureSystemAudioChanged(bool value)
@@ -3316,6 +3778,7 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(AudioSourcesToolTip));
         OnPropertyChanged(nameof(CanMuteSystemAudioDuringRecording));
         SaveCurrentUserSettings();
+        SyncPreparationAudioMonitoring(restart: true);
     }
 
     partial void OnSelectedMicrophoneChanged(AudioDevice? value)
@@ -3325,6 +3788,7 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(AudioSourcesSummary));
         OnPropertyChanged(nameof(AudioSourcesToolTip));
         SaveCurrentUserSettings();
+        SyncPreparationAudioMonitoring(restart: true);
     }
 
     partial void OnSelectedSystemDeviceChanged(AudioDevice? value)
@@ -3334,6 +3798,7 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(AudioSourcesSummary));
         OnPropertyChanged(nameof(AudioSourcesToolTip));
         SaveCurrentUserSettings();
+        SyncPreparationAudioMonitoring(restart: true);
     }
 
     private DispatcherTimer? _speakingWhileMutedTimer;
@@ -3424,23 +3889,69 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
-    private async Task ToggleAudioMonitoringAsync()
-    {
-        if (IsRecording || IsStartingMeeting) return;
+    // =========================================================================
+    // ESTADO «PREPARAR»: vúmetros siempre activos (§4.2)
+    // =========================================================================
 
-        if (IsMonitoringAudio)
+    private readonly SemaphoreSlim _monitoringSync = new(1, 1);
+    private bool _windowsRefreshedForPreparation;
+
+    /// <summary>
+    /// Se está preparando una reunión nueva en su página: es cuando los vúmetros deben moverse.
+    /// </summary>
+    public bool IsPreparingNewMeeting =>
+        IsMeetingPage && IsIdle && !IsStoppingMeeting && _meetingService?.CurrentMeeting == null;
+
+    /// <summary>
+    /// Arranca o detiene la escucha de los dispositivos para los vúmetros según el estado.
+    /// Con <paramref name="restart"/> la reinicia para aplicar un cambio de dispositivo.
+    /// </summary>
+    private void SyncPreparationAudioMonitoring(bool restart = false)
+    {
+        OnPropertyChanged(nameof(IsPreparingNewMeeting));
+        SyncPreparationAudioMonitoringAsync(restart).SafeFireAndForget(_logger, "Prepare_SyncAudioMonitoring");
+    }
+
+    private async Task SyncPreparationAudioMonitoringAsync(bool restart)
+    {
+        if (_audioCaptureService == null) return;
+
+        await _monitoringSync.WaitAsync();
+        try
         {
-            await _audioCaptureService.StopMonitoringAsync();
-            IsMonitoringAudio = false;
-            StatusMessage = "Prueba de audio detenida.";
+            var shouldMonitor = IsPreparingNewMeeting && (CaptureMicrophone || CaptureSystemAudio);
+
+            if (IsMonitoringAudio && (!shouldMonitor || restart))
+            {
+                await _audioCaptureService.StopMonitoringAsync();
+                IsMonitoringAudio = false;
+            }
+
+            // Se vuelve a comprobar: el estado puede haber cambiado mientras se detenía
+            if (shouldMonitor && IsPreparingNewMeeting && !IsMonitoringAudio)
+            {
+                await _audioCaptureService.StartMonitoringAsync();
+                IsMonitoringAudio = _audioCaptureService.IsMonitoring;
+
+                if (!_windowsRefreshedForPreparation && ScreenCapture != null)
+                {
+                    _windowsRefreshedForPreparation = true;
+                    ScreenCapture.RefreshWindowsAsync().SafeFireAndForget(_logger, "Prepare_RefreshWindows");
+                }
+            }
+
+            if (!IsPreparingNewMeeting)
+            {
+                _windowsRefreshedForPreparation = false;
+            }
         }
-        else
+        catch (Exception ex)
         {
-            StatusMessage = "Iniciando prueba de audio (habla al micro o reproduce sonido)...";
-            await _audioCaptureService.StartMonitoringAsync();
-            IsMonitoringAudio = true;
-            StatusMessage = "Prueba de audio activa: observa los vúmetros de nivel.";
+            _logger?.LogWarning(ex, "No se pudieron activar los vúmetros de la preparación.");
+        }
+        finally
+        {
+            _monitoringSync.Release();
         }
     }
 
@@ -3480,12 +3991,23 @@ public partial class MainViewModel : ObservableObject
     {
         if (IsStartingMeeting || (CurrentState != MeetingState.Idle && CurrentState != MeetingState.Completed)) return;
 
+        var stateBeforeStart = CurrentState;
         IsStartingMeeting = true;
         CurrentState = MeetingState.Preparing;
         StatusMessage = "Inicializando grabación y cargando modelos...";
 
         try
         {
+            // 0. Decidir el modelo en vivo ANTES de tocar nada. Las preguntas al usuario se hacen aquí, en el hilo
+            //    de la interfaz: si cancela, la reunión que hubiera en pantalla queda intacta y se vuelve a Idle.
+            var resolvedLiveModel = await ResolveLiveModelForStartAsync();
+            if (resolvedLiveModel == null)
+            {
+                CurrentState = stateBeforeStart;
+                StatusMessage = "Inicio de la reunión cancelado.";
+                return;
+            }
+
             if (IsMonitoringAudio)
             {
                 await _audioCaptureService.StopMonitoringAsync();
@@ -3520,94 +4042,15 @@ public partial class MainViewModel : ObservableObject
             var company = Company;
             var selectedLanguageMode = SelectedLanguage?.Mode ?? LanguageMode.Auto;
             var realParticipantsList = RealParticipants.ToList();
-            var liveOption = SelectedLiveModel ?? SelectedModel;
+            var liveModelToUse = resolvedLiveModel.Value;
+            _activeLiveModel = liveModelToUse;
 
-            ModelSize liveModelToUse = ModelSize.Qwen3_06B;
+            DateTimeOffset? screenCaptureStartedAt = null;
+            string? screenCaptureMeetingDir = null;
 
-            // Ejecutar la inicialización pesada (WMI, carga de modelos C++/ONNX, Wasapi) fuera del hilo de la UI
+            // Ejecutar la inicialización pesada (carga de modelos C++/ONNX, Wasapi) fuera del hilo de la UI
             await Task.Run(async () =>
             {
-                // 1. Determinar el modelo de transcripción a utilizar en vivo
-                if (liveOption != null)
-                {
-                    if (liveOption.IsAutomatic)
-                    {
-                        var hw = await _modelManager.DetectHardwareAsync();
-                        liveModelToUse = hw.RecommendedLiveModel;
-                        _logger?.LogInformation("Modo automático en vivo: Hardware detectó CPU con {Cores} núcleos y {Ram} GB RAM. Modelo en vivo: {Model}", hw.CpuLogicalCores, hw.TotalRamGb, liveModelToUse);
-                    }
-                    else if (liveOption.ModelSize.HasValue)
-                    {
-                        liveModelToUse = liveOption.ModelSize.Value;
-                    }
-                }
-
-                // 2. Verificar disponibilidad del modelo ASR sin descarga automática
-                var availableModels = _modelManager.GetAvailableModels();
-                var modelInfo = availableModels.FirstOrDefault(m => m.Size == liveModelToUse);
-                if (modelInfo == null || !modelInfo.IsDownloaded)
-                {
-                    var altModel = availableModels.FirstOrDefault(m => m.IsDownloaded);
-                    if (altModel != null)
-                    {
-                        if (Application.Current == null)
-                        {
-                            // En entornos no interactivos (p. ej. tests unitarios headless) utilizar el modelo disponible
-                            liveModelToUse = altModel.Size;
-                            _logger?.LogInformation("Entorno no interactivo: usando automáticamente modelo disponible '{Name}'.", altModel.Name);
-                        }
-                        else
-                        {
-                            var result = MessageBox.Show(
-                                $"El modelo seleccionado '{modelInfo?.Name ?? liveModelToUse.ToString()}' no está instalado.\n\n" +
-                                $"Está disponible el modelo alternativo '{altModel.Name}'.\n\n" +
-                                $"¿Desea utilizar '{altModel.Name}' para transcribir esta reunión?\n\n" +
-                                $"(Seleccione 'No' para abrir el Gestor de Modelos y descargarlo manualmente)",
-                                "Modelo no instalado",
-                                MessageBoxButton.YesNoCancel,
-                                MessageBoxImage.Question);
-
-                            if (result == MessageBoxResult.Yes)
-                            {
-                                liveModelToUse = altModel.Size;
-                                _logger?.LogInformation("Usuario optó por usar el modelo ASR alternativo '{Name}'.", altModel.Name);
-                            }
-                            else if (result == MessageBoxResult.No)
-                            {
-                                IsStartingMeeting = false;
-                                OpenModelManager();
-                                return;
-                            }
-                            else
-                            {
-                                IsStartingMeeting = false;
-                                return;
-                            }
-                        }
-                    }
-                    else
-                    {
-                        if (Application.Current != null)
-                        {
-                            var result = MessageBox.Show(
-                                $"El modelo seleccionado '{modelInfo?.Name ?? liveModelToUse.ToString()}' no está instalado y no hay ningún otro modelo ASR disponible.\n\n" +
-                                "Requisito mínimo: disponer de al menos un modelo ASR instalado para poder transcribir audio.\n\n" +
-                                "¿Desea abrir el Gestor de Modelos para descargarlo manualmente?",
-                                "Modelo ASR no instalado",
-                                MessageBoxButton.YesNo,
-                                MessageBoxImage.Warning);
-
-                            if (result == MessageBoxResult.Yes)
-                            {
-                                OpenModelManager();
-                            }
-                        }
-
-                        IsStartingMeeting = false;
-                        return;
-                    }
-                }
-
                 // 3. Inicializar motor de transcripción en segundo plano (pesado en CPU/RAM)
                 UpdateStatus($"Inicializando motor de transcripción en vivo ({liveModelToUse})...");
                 _transcriptionService.CurrentLanguage = selectedLanguageMode;
@@ -3637,6 +4080,9 @@ public partial class MainViewModel : ObservableObject
                 }
 
                 await _audioCaptureService.StartCaptureAsync(audioPath);
+                // Referencia temporal de las capturas de pantalla: el instante real de inicio del audio
+                screenCaptureStartedAt = DateTimeOffset.Now;
+                screenCaptureMeetingDir = meetingDir;
                 await _livePipeline.StartAsync();
 
                 // 5. Iniciar coordinador de resumen en vivo local vinculado unívocamente al MeetingId actual
@@ -3652,6 +4098,13 @@ public partial class MainViewModel : ObservableObject
             UpdateLiveSummaryRelativeTime();
 
             _durationTimer.Start();
+
+            // Capturas de pantalla de ventana (opcional): solo si la grabación de audio arrancó realmente
+            if (screenCaptureStartedAt.HasValue && screenCaptureMeetingDir != null)
+            {
+                await ScreenCapture.OnRecordingStartedAsync(screenCaptureMeetingDir, screenCaptureStartedAt.Value);
+            }
+
             OnPropertyChanged(nameof(HasCurrentMeeting));
             OnPropertyChanged(nameof(CanOpenMeetingFolder));
             OnPropertyChanged(nameof(CanExportMeeting));
@@ -3660,24 +4113,88 @@ public partial class MainViewModel : ObservableObject
         catch (Exception ex)
         {
             _logger?.LogError(ex, "Error al iniciar la reunión.");
+            await RollbackFailedMeetingStartAsync();
             CurrentState = MeetingState.Idle;
-            StatusMessage = $"Error al iniciar reunión: {ex.Message}";
             if (Application.Current?.Dispatcher != null && !Application.Current.Dispatcher.CheckAccess())
             {
                 Application.Current.Dispatcher.Invoke(() =>
                 {
-                    MessageBox.Show(LocFmt("Msg_Meeting_Start_Error", ex.Message), Loc("Msg_Meeting_Start_Error_Title"), MessageBoxButton.OK, MessageBoxImage.Error);
+                    NotifyProblem(Loc("Msg_Banner_Meeting_Start_Failed"), ex.Message);
                 });
             }
             else
             {
-                MessageBox.Show(LocFmt("Msg_Meeting_Start_Error", ex.Message), Loc("Msg_Meeting_Start_Error_Title"), MessageBoxButton.OK, MessageBoxImage.Error);
+                NotifyProblem(Loc("Msg_Banner_Meeting_Start_Failed"), ex.Message);
             }
         }
         finally
         {
             IsStartingMeeting = false;
         }
+    }
+
+    /// <summary>
+    /// Deshace lo que llegó a arrancar en un inicio de reunión fallido (resumen, pipeline, captura y estado
+    /// de la reunión) para que el siguiente intento no falle con "ya hay una reunión en curso".
+    /// </summary>
+    private async Task RollbackFailedMeetingStartAsync()
+    {
+        _durationTimer.Stop();
+        try { _liveSummaryCoordinator.Stop(); }
+        catch (Exception ex) { _logger?.LogWarning(ex, "Error al detener el resumen en vivo tras un inicio fallido."); }
+        try { await _livePipeline.StopAsync(); }
+        catch (Exception ex) { _logger?.LogWarning(ex, "Error al detener el pipeline en vivo tras un inicio fallido."); }
+        try
+        {
+            if (_audioCaptureService.IsCapturing)
+            {
+                await _audioCaptureService.StopCaptureAsync();
+            }
+        }
+        catch (Exception ex) { _logger?.LogWarning(ex, "Error al detener la captura de audio tras un inicio fallido."); }
+        try
+        {
+            if (_meetingService.CurrentState is MeetingState.Preparing or MeetingState.Recording)
+            {
+                _meetingService.Reset();
+            }
+        }
+        catch (Exception ex) { _logger?.LogWarning(ex, "Error al restablecer el estado de la reunión tras un inicio fallido."); }
+    }
+
+    /// <summary>
+    /// Decide el modelo ASR en vivo para una reunión nueva. Debe llamarse desde el hilo de la interfaz: si el modelo
+    /// elegido no está instalado, pregunta al usuario. Devuelve <c>null</c> si no se puede o no se quiere continuar.
+    /// </summary>
+    private Task<ModelSize?> ResolveLiveModelForStartAsync()
+    {
+        // El elegido para esta reunión (por defecto, el de Ajustes); si no está instalado, el más rápido instalado
+        var resolution = TranscriptionQualityPolicy.ResolveLiveChoice(EffectiveMeetingLiveModel, GetInstalledModelSizes());
+        if (resolution.HasModel)
+        {
+            if (resolution.IsFallback)
+            {
+                NotifyWarning(LocFmt("Live_Fallback_Notice", GetModelShortName(resolution.Model!.Value)));
+            }
+
+            return Task.FromResult(resolution.Model);
+        }
+
+        if (Application.Current != null)
+        {
+            var openModels = Confirm(
+                Loc("Confirm_NoAsr_Title"),
+                Loc("Confirm_NoAsr_Message"),
+                Loc("Confirm_NoAsr_Open"),
+                Loc("Confirm_NoAsr_Later"));
+
+            if (openModels)
+            {
+                OpenModelManager();
+            }
+        }
+
+        return Task.FromResult<ModelSize?>(null);
     }
 
     private void UpdateStatus(string message)
@@ -3711,6 +4228,10 @@ public partial class MainViewModel : ObservableObject
             CommitAllSpeakerNames();
 
             _durationTimer.Stop();
+
+            // No capturar nada fuera del periodo de grabación
+            await ScreenCapture.OnRecordingStoppedAsync();
+
             StatusMessage = "Deteniendo captura y consolidando grabación...";
 
             try
@@ -3740,8 +4261,8 @@ public partial class MainViewModel : ObservableObject
 
                 var sessionParams = new MeetingSessionParameters
                 {
-                    LiveModel = (SelectedLiveModel ?? SelectedModel)?.DisplayName,
-                    FinalModel = SelectedFinalModel?.DisplayName,
+                    LiveModel = _activeLiveModel is { } liveUsed ? GetModelShortName(liveUsed) : null,
+                    FinalModel = GetModelShortName(EffectiveMeetingFinalModel),
                     MicrophoneDevice = SelectedMicrophone?.Name,
                     SystemAudioDevice = SelectedSystemDevice?.Name,
                     Language = SelectedLanguage?.DisplayName
@@ -3753,102 +4274,30 @@ public partial class MainViewModel : ObservableObject
                 await _repository.SaveMeetingAsync(meeting, sessionParams);
                 MeetingFolderPath = _repository.GetMeetingDirectoryPath(meeting);
 
-                if (!SavedMeetings.Any(m => m.Id == meeting.Id))
+                if (FindHistoryItem(meeting.Id) == null)
                 {
-                    SavedMeetings.Insert(0, new MeetingHistoryItemViewModel(meeting));
+                    AddOrReplaceHistoryItem(meeting);
                 }
 
                 OnPropertyChanged(nameof(HasCurrentMeeting));
                 OnPropertyChanged(nameof(CanOpenMeetingFolder));
                 OnPropertyChanged(nameof(CanExportMeeting));
 
-                // 2. Determinar modelo definitivo (Two-Pass)
-                string? finalModelToUse = null;
-                var finalOption = SelectedFinalModel;
-                if (finalOption != null)
-                {
-                    if (finalOption.IsSameAsLive)
-                    {
-                        finalModelToUse = _transcriptionService.CurrentModel.ToString();
-                    }
-                    else if (finalOption.IsAutomatic)
-                    {
-                        var hw = await _modelManager.DetectHardwareAsync();
-                        var recFinal = hw.RecommendedFinalModel;
-                        var availModels = _modelManager.GetAvailableModels();
-                        var recModelInfo = availModels.FirstOrDefault(m => m.Size == recFinal);
-                        if (recModelInfo != null && recModelInfo.IsDownloaded)
-                        {
-                            finalModelToUse = recFinal.ToString();
-                        }
-                        else
-                        {
-                            // Si el modelo recomendado no está disponible (p. ej. el usuario lo eliminó deliberadamente),
-                            // reutilizar el modelo en vivo o un modelo ya descargado para no forzar descargas inesperadas
-                            var downloadedFallback = availModels.FirstOrDefault(m => m.IsDownloaded && m.Size == ModelSize.Qwen3_06B)
-                                                    ?? availModels.FirstOrDefault(m => m.IsDownloaded);
-                            finalModelToUse = downloadedFallback != null
-                                ? downloadedFallback.Size.ToString()
-                                : _transcriptionService.CurrentModel.ToString();
-                        }
-                    }
-                    else if (finalOption.ModelSize.HasValue)
-                    {
-                        var optModel = finalOption.ModelSize.Value;
-                        var availModels = _modelManager.GetAvailableModels();
-                        var optModelInfo = availModels.FirstOrDefault(m => m.Size == optModel);
-                        if (optModelInfo != null && optModelInfo.IsDownloaded)
-                        {
-                            finalModelToUse = optModel.ToString();
-                        }
-                        else
-                        {
-                            var altModel = availModels.FirstOrDefault(m => m.IsDownloaded);
-                            if (altModel != null)
-                            {
-                                if (Application.Current == null)
-                                {
-                                    finalModelToUse = altModel.Size.ToString();
-                                }
-                                else
-                                {
-                                    var result = MessageBox.Show(
-                                        $"El modelo definitivo seleccionado '{finalOption.DisplayName}' no está instalado.\n\n" +
-                                        $"Está disponible el modelo alternativo '{altModel.Name}'.\n\n" +
-                                        $"¿Desea utilizar '{altModel.Name}' para el procesamiento final?\n\n" +
-                                        $"(Seleccione 'No' para abrir el Gestor de Modelos y descargarlo manualmente)",
-                                        "Modelo no instalado",
-                                        MessageBoxButton.YesNoCancel,
-                                        MessageBoxImage.Question);
-
-                                    if (result == MessageBoxResult.Yes)
-                                    {
-                                        finalModelToUse = altModel.Size.ToString();
-                                    }
-                                    else
-                                    {
-                                        if (result == MessageBoxResult.No)
-                                        {
-                                            OpenModelManager();
-                                        }
-                                        finalModelToUse = _transcriptionService.CurrentModel.ToString();
-                                    }
-                                }
-                            }
-                            else
-                            {
-                                finalModelToUse = _transcriptionService.CurrentModel.ToString();
-                            }
-                        }
-                    }
-                }
+                // 2. Modelo definitivo: la regla única (elegido, recomendado, mejor instalado)
+                var finalResolution = await ResolveFinalModelAsync(MeetingFinalModel);
+                var finalModelToUse = finalResolution.HasModel
+                    ? finalResolution.Model!.Value.ToString()
+                    : _transcriptionService.CurrentModel.ToString();
+                var fallbackNotice = finalResolution.IsFallback
+                    ? " " + LocFmt("Import_Fallback_Notice", GetModelShortName(finalResolution.Model!.Value))
+                    : string.Empty;
 
                 // 3. Lanzar procesamiento final como tarea independiente en segundo plano
                 var processingMode = EnableDiarizationOnTranscription
                     ? ProcessingMode.TranscriptionAndDiarization
                     : ProcessingMode.TranscriptionOnly;
 
-                StatusMessage = $"Reunión guardada en: {MeetingFolderPath}. Procesamiento final iniciado ({processingMode}) en segundo plano...";
+                StatusMessage = $"Reunión guardada en: {MeetingFolderPath}. Procesamiento final iniciado ({processingMode}) en segundo plano...{fallbackNotice}";
                 var bgTask = _meetingProcessingService.EnqueueOrProcessAsync(meeting.Id, finalModelToUse, processingMode);
                 CurrentProcessingTask = bgTask;
             }
@@ -3911,10 +4360,13 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
+    /// <summary>Modelo de este reproceso: preseleccionado con el del ajuste, se puede cambiar solo para esta vez.</summary>
     [ObservableProperty]
-    private TranscriptionModelOption? _selectedReprocessModel;
+    private ModelSize _reprocessModel = ModelSize.Qwen3_17B;
 
-    public ObservableCollection<TranscriptionModelOption> AvailableReprocessModels => AvailableFinalModels;
+    partial void OnReprocessModelChanged(ModelSize value) => ReprocessModelPicker.Sync(value);
+
+    private TimeSpan? _reprocessAudioDuration;
 
     [RelayCommand]
     private void OpenReprocessModal()
@@ -3922,8 +4374,7 @@ public partial class MainViewModel : ObservableObject
         var m = _meetingService.CurrentMeeting ?? SelectedHistoricalMeeting?.Meeting;
         if (m == null || !m.AudioFileExists())
         {
-            MessageBox.Show(Loc("Msg_Meeting_Reprocess_NoAudio"),
-                Loc("Msg_Meeting_Reprocess_NoAudio_Title"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            NotifyWarning(Loc("Msg_Meeting_Reprocess_NoAudio"));
             return;
         }
 
@@ -3935,12 +4386,12 @@ public partial class MainViewModel : ObservableObject
             SelectedReprocessMode = ProcessingMode.TranscriptionAndDiarization;
         }
 
-        if (SelectedReprocessModel == null)
-        {
-            SelectedReprocessModel = SelectedFinalModel ??
-                AvailableFinalModels.FirstOrDefault(x => x.ModelSize == ModelSize.Qwen3_17B) ??
-                AvailableFinalModels.FirstOrDefault();
-        }
+        // Preseleccionado el modelo del ajuste; se puede cambiar solo para esta vez
+        ReprocessModel = EffectiveFinalModel;
+        _reprocessAudioDuration = m.Duration > TimeSpan.Zero ? m.Duration : null;
+        ReprocessModelPicker.SetOptions(
+            BuildFinalModelOptions(SafeInstalledModelSizes(), ReprocessModel, _reprocessAudioDuration), ReprocessModel);
+        EnsureRecommendedQualityAsync().SafeFireAndForget(_logger, "Reprocess_InitQuality");
 
         IsReprocessModalOpen = true;
     }
@@ -3952,40 +4403,39 @@ public partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private Task ConfirmReprocessAsync()
+    private async Task ConfirmReprocessAsync()
     {
         var meeting = _meetingService.CurrentMeeting ?? SelectedHistoricalMeeting?.Meeting;
-        if (meeting == null) return Task.CompletedTask;
-
-        IsReprocessModalOpen = false;
-
-        _audioPlayerService.Stop();
-        _audioPlayerService.Close();
-        _transcriptAudioSyncService.Clear();
+        if (meeting == null) return;
 
         if (string.IsNullOrEmpty(meeting.AudioFilePath) || !System.IO.File.Exists(meeting.AudioFilePath))
         {
-            MessageBox.Show(Loc("Msg_Meeting_Reprocess_NoAudio"),
-                Loc("Msg_Meeting_Reprocess_NoAudio_Title"), MessageBoxButton.OK, MessageBoxImage.Warning);
-            return Task.CompletedTask;
+            NotifyWarning(Loc("Msg_Meeting_Reprocess_NoAudio"));
+            return;
         }
 
         string? targetModel = null;
+        var reprocessNotice = string.Empty;
         if (SelectedReprocessMode != ProcessingMode.DiarizationOnly)
         {
-            if (SelectedReprocessModel?.ModelSize.HasValue == true)
+            var resolution = await ResolveFinalModelAsync(ReprocessModel);
+            if (!resolution.HasModel)
             {
-                targetModel = SelectedReprocessModel.ModelSize.Value.ToString();
+                NotifyModelMissing(Loc("Import_NoModel"));
+                return;
             }
-            else if (SelectedReprocessModel?.IsSameAsLive == true)
+
+            targetModel = resolution.Model!.Value.ToString();
+            if (resolution.IsFallback)
             {
-                targetModel = _transcriptionService.CurrentModel.ToString();
-            }
-            else
-            {
-                targetModel = SelectedFinalModel?.ModelSize?.ToString() ?? "Qwen3_17B";
+                reprocessNotice = " " + LocFmt("Import_Fallback_Notice", GetModelShortName(resolution.Model.Value));
             }
         }
+
+        IsReprocessModalOpen = false;
+        _audioPlayerService.Stop();
+        _audioPlayerService.Close();
+        _transcriptAudioSyncService.Clear();
 
         if (_meetingService.CurrentMeeting?.Id == meeting.Id)
         {
@@ -4000,10 +4450,9 @@ public partial class MainViewModel : ObservableObject
             CanCancelPostProcessing = true;
         }
 
-        StatusMessage = $"Reprocesando reunión '{meeting.Title}' ({SelectedReprocessMode})...";
+        StatusMessage = $"Reprocesando reunión '{meeting.Title}' ({SelectedReprocessMode})...{reprocessNotice}";
         var task = _meetingProcessingService.EnqueueOrProcessAsync(meeting.Id, targetModel, SelectedReprocessMode);
         CurrentProcessingTask = task;
-        return Task.CompletedTask;
     }
 
     #endregion
@@ -4014,14 +4463,9 @@ public partial class MainViewModel : ObservableObject
         var meeting = _meetingService.CurrentMeeting ?? SelectedHistoricalMeeting?.Meeting;
         if (meeting == null) return Task.CompletedTask;
 
-        _audioPlayerService.Stop();
-        _audioPlayerService.Close();
-        _transcriptAudioSyncService.Clear();
-
         if (string.IsNullOrEmpty(meeting.AudioFilePath) || !System.IO.File.Exists(meeting.AudioFilePath))
         {
-            MessageBox.Show(Loc("Msg_Meeting_Reprocess_NoAudio"),
-                Loc("Msg_Meeting_Reprocess_NoAudio_Title"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            NotifyWarning(Loc("Msg_Meeting_Reprocess_NoAudio"));
             return Task.CompletedTask;
         }
 
@@ -4031,56 +4475,14 @@ public partial class MainViewModel : ObservableObject
 
         if (Enum.TryParse<ModelSize>(targetModel, true, out var tSize) && !_modelManager.IsModelDownloaded(tSize))
         {
-            var available = _modelManager.GetAvailableModels();
-            var alt = available.FirstOrDefault(m => m.IsDownloaded);
-            if (alt != null)
-            {
-                if (Application.Current == null)
-                {
-                    targetModel = alt.Size.ToString();
-                }
-                else
-                {
-                    var res = MessageBox.Show(
-                        $"El modelo ASR '{targetModel}' no está instalado.\n\n" +
-                        $"Está disponible el modelo alternativo '{alt.Name}'.\n\n" +
-                        $"¿Desea utilizar '{alt.Name}' para reprocesar esta reunión?\n\n" +
-                        $"(Seleccione 'No' para abrir el Gestor de Modelos)",
-                        "Modelo no instalado",
-                        MessageBoxButton.YesNo,
-                        MessageBoxImage.Question);
-
-                    if (res == MessageBoxResult.Yes)
-                    {
-                        targetModel = alt.Size.ToString();
-                    }
-                    else
-                    {
-                        OpenModelManager();
-                        return Task.CompletedTask;
-                    }
-                }
-            }
-            else
-            {
-                if (Application.Current != null)
-                {
-                    var res = MessageBox.Show(
-                        $"El modelo ASR '{targetModel}' no está instalado y no hay ningún modelo ASR alternativo disponible.\n\n" +
-                        "Requisito mínimo: disponer de al menos un modelo ASR instalado para poder transcribir audio.\n\n" +
-                        "¿Desea abrir el Gestor de Modelos para descargarlo?",
-                        "Modelo no instalado",
-                        MessageBoxButton.YesNo,
-                        MessageBoxImage.Warning);
-
-                    if (res == MessageBoxResult.Yes)
-                    {
-                        OpenModelManager();
-                    }
-                }
-                return Task.CompletedTask;
-            }
+            var modelInfo = _modelManager.GetAvailableModels().FirstOrDefault(model => model.Size == tSize);
+            NotifyModelMissing(LocFmt("Models_NotInstalled_Message", modelInfo?.Name ?? targetModel));
+            return Task.CompletedTask;
         }
+
+        _audioPlayerService.Stop();
+        _audioPlayerService.Close();
+        _transcriptAudioSyncService.Clear();
 
         if (_meetingService.CurrentMeeting?.Id == meeting.Id)
         {
@@ -4119,6 +4521,34 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
+    private void UpdatePostProcessingEta(double progress)
+    {
+        var now = DateTime.UtcNow;
+        // Nueva ejecución (el progreso retrocede o no había base): empezar a medir desde aquí
+        if (_postProcessingEtaStartUtc == default || progress < _postProcessingEtaStartProgress)
+        {
+            _postProcessingEtaStartUtc = now;
+            _postProcessingEtaStartProgress = progress;
+            PostProcessingEtaText = string.Empty;
+            return;
+        }
+
+        var done = progress - _postProcessingEtaStartProgress;
+        var elapsed = (now - _postProcessingEtaStartUtc).TotalSeconds;
+        if (progress >= 1.0 || done < 0.02 || elapsed < 8)
+        {
+            PostProcessingEtaText = progress >= 1.0 ? string.Empty : PostProcessingEtaText;
+            return;
+        }
+
+        var remaining = TimeSpan.FromSeconds(elapsed * (1.0 - progress) / done);
+        var loc = DictaMeeting.App.Services.LocalizationManager.Instance;
+        var amount = remaining.TotalMinutes >= 1
+            ? string.Format(loc["Processing_Eta_Minutes"], Math.Max(1, (int)Math.Round(remaining.TotalMinutes)))
+            : string.Format(loc["Processing_Eta_Seconds"], Math.Max(5, (int)(Math.Round(remaining.TotalSeconds / 5) * 5)));
+        PostProcessingEtaText = string.Format(loc["Processing_Eta"], amount);
+    }
+
     private void OnProcessingProgressChanged(object? sender, MeetingProcessingProgressEventArgs e)
     {
         void Update()
@@ -4127,11 +4557,12 @@ public partial class MainViewModel : ObservableObject
             {
                 IsPostProcessing = _meetingProcessingService.IsProcessing;
                 CanCancelPostProcessing = _meetingProcessingService.IsProcessing && e.Progress < 1.0;
+                UpdatePostProcessingEta(e.Progress);
                 PostProcessingProgress = e.Progress;
                 PostProcessingStatusText = e.StatusText;
             }
 
-            var historyItem = SavedMeetings.FirstOrDefault(m => m.Id == e.MeetingId);
+            var historyItem = FindHistoryItem(e.MeetingId);
             if (historyItem != null)
             {
                 historyItem.Meeting.ProcessingProgress = e.Progress;
@@ -4158,7 +4589,7 @@ public partial class MainViewModel : ObservableObject
 
             if (e.Status == ProcessingStatus.Completed)
             {
-                StatusMessage = "Procesamiento finalizado con éxito.";
+                Notify("Procesamiento finalizado con éxito.");
 
                 if (isCurrentMeeting)
                 {
@@ -4171,13 +4602,10 @@ public partial class MainViewModel : ObservableObject
                     {
                         if (_meetingService.CurrentMeeting != null && !ReferenceEquals(_meetingService.CurrentMeeting, updated))
                         {
-                            _meetingService.CurrentMeeting.Transcript.Clear();
-                            _meetingService.CurrentMeeting.Transcript.AddRange(updated.Transcript);
-                            _meetingService.CurrentMeeting.Participants.Clear();
-                            _meetingService.CurrentMeeting.Participants.AddRange(updated.Participants);
-                            _meetingService.CurrentMeeting.ProcessingStatus = updated.ProcessingStatus;
+                            // Copiar TODO lo que produjo el procesamiento (también centroides y estados): si no, el
+                            // siguiente guardado de la reunión abierta (p. ej. al renombrar una voz) restauraría datos antiguos
+                            _meetingService.CurrentMeeting.ApplyProcessingResultsFrom(updated);
                             _meetingService.CurrentMeeting.ProcessingProgress = 1.0;
-                            _meetingService.CurrentMeeting.ProcessingStatusText = updated.ProcessingStatusText;
                         }
 
                         var activeSpeakerIds = new HashSet<string>(updated.Transcript.Select(s => s.SpeakerId), StringComparer.OrdinalIgnoreCase);
@@ -4237,7 +4665,7 @@ public partial class MainViewModel : ObservableObject
             }
             else if (e.Status == ProcessingStatus.Error)
             {
-                StatusMessage = $"Error en procesamiento: {e.ErrorMessage}";
+                NotifyProblem(Loc("Msg_Banner_Processing_Failed"), e.ErrorMessage);
                 if (isCurrentMeeting)
                 {
                     PostProcessingStatusText = $"Error: {e.ErrorMessage}";
@@ -4246,31 +4674,26 @@ public partial class MainViewModel : ObservableObject
             }
 
             // Actualizar elemento en el historial
-            var item = SavedMeetings.FirstOrDefault(m => m.Id == e.MeetingId);
             var updatedMeeting = await _repository.GetMeetingAsync(e.MeetingId);
             if (updatedMeeting != null)
             {
-                if (item != null)
+                // Tras un error o una cancelación, la reunión abierta también debe reflejar el estado guardado,
+                // para que un guardado posterior desde la interfaz no lo devuelva a "Pendiente"
+                var openMeeting = _meetingService.CurrentMeeting;
+                if (e.Status != ProcessingStatus.Completed && openMeeting != null &&
+                    openMeeting.Id == e.MeetingId && !ReferenceEquals(openMeeting, updatedMeeting))
                 {
-                    var idx = SavedMeetings.IndexOf(item);
-                    if (idx >= 0)
-                    {
-                        SavedMeetings[idx] = new MeetingHistoryItemViewModel(updatedMeeting);
-                        if (SelectedHistoricalMeeting?.Id == e.MeetingId)
-                        {
-                            SelectedHistoricalMeeting = SavedMeetings[idx];
-                        }
-                    }
+                    openMeeting.ProcessingStatus = updatedMeeting.ProcessingStatus;
+                    openMeeting.ProcessingStatusText = updatedMeeting.ProcessingStatusText;
+                    openMeeting.ProcessingError = updatedMeeting.ProcessingError;
+                    openMeeting.TranscriptionStatus = updatedMeeting.TranscriptionStatus;
+                    openMeeting.TranscriptionError = updatedMeeting.TranscriptionError;
+                    openMeeting.DiarizationStatus = updatedMeeting.DiarizationStatus;
+                    openMeeting.DiarizationError = updatedMeeting.DiarizationError;
                 }
-                else
-                {
-                    var newItem = new MeetingHistoryItemViewModel(updatedMeeting);
-                    SavedMeetings.Insert(0, newItem);
-                    if (SelectedHistoricalMeeting == null)
-                    {
-                        SelectedHistoricalMeeting = newItem;
-                    }
-                }
+
+                var newItem = AddOrReplaceHistoryItem(updatedMeeting);
+                SelectedHistoricalMeeting ??= newItem;
             }
 
             OnPropertyChanged(nameof(TranscriptHeaderTitle));
@@ -4359,11 +4782,11 @@ public partial class MainViewModel : ObservableObject
             if (meeting != null)
             {
                 var dir = _repository.GetMeetingDirectoryPath(meeting);
-                MessageBox.Show(LocFmt("Msg_Meeting_Folder_NotExists", dir), Loc("Common_Folder_NotFound_Title"), MessageBoxButton.OK, MessageBoxImage.Information);
+                NotifyWarning(LocFmt("Msg_Meeting_Folder_NotExists", dir));
             }
             else
             {
-                MessageBox.Show(LocFmt("Common_Folder_NotFound_Msg", baseDir), Loc("Common_Folder_NotFound_Title"), MessageBoxButton.OK, MessageBoxImage.Information);
+                NotifyWarning(LocFmt("Common_Folder_NotFound_Msg", baseDir));
             }
         }
     }
@@ -4386,7 +4809,7 @@ public partial class MainViewModel : ObservableObject
         if (dialog.ShowDialog() == true)
         {
             System.IO.File.WriteAllText(dialog.FileName, _documentExporter.ExportToMarkdown(meeting));
-            StatusMessage = $"Documento Markdown exportado a: {dialog.FileName}";
+            Notify($"Documento Markdown exportado a: {dialog.FileName}");
         }
     }
 
@@ -4408,7 +4831,7 @@ public partial class MainViewModel : ObservableObject
         if (dialog.ShowDialog() == true)
         {
             System.IO.File.WriteAllText(dialog.FileName, _documentExporter.ExportToPlainText(meeting));
-            StatusMessage = $"Transcripción en texto plano exportada a: {dialog.FileName}";
+            Notify($"Transcripción en texto plano exportada a: {dialog.FileName}");
         }
     }
 
@@ -4430,7 +4853,7 @@ public partial class MainViewModel : ObservableObject
         if (dialog.ShowDialog() == true)
         {
             System.IO.File.WriteAllText(dialog.FileName, _documentExporter.ExportToJson(meeting));
-            StatusMessage = $"JSON de reunión exportado a: {dialog.FileName}";
+            Notify($"JSON de reunión exportado a: {dialog.FileName}");
         }
     }
 
@@ -4450,12 +4873,6 @@ public partial class MainViewModel : ObservableObject
             : loc["AiConfig_KeyNotConfigured_Custom"];
     }
 
-    partial void OnSelectedAiModelChanged(AiModelOption? value)
-    {
-        IsCustomModelSelected = value?.Id == "custom";
-        SaveCurrentUserSettings();
-    }
-
     [RelayCommand]
     private void OpenActaDialog()
     {
@@ -4467,6 +4884,7 @@ public partial class MainViewModel : ObservableObject
         UpdateAvailableActaVersions(_actaTargetMeeting);
         ActaErrorMessage = string.Empty;
         ActaHistoryErrorMessage = string.Empty;
+        ActaNeedsAiSetup = false;
         IsActaModalOpen = true;
     }
 
@@ -4482,6 +4900,7 @@ public partial class MainViewModel : ObservableObject
         UpdateAvailableActaVersions(_actaTargetMeeting);
         ActaErrorMessage = string.Empty;
         ActaHistoryErrorMessage = string.Empty;
+        ActaNeedsAiSetup = false;
         IsActaModalOpen = true;
     }
 
@@ -4497,10 +4916,14 @@ public partial class MainViewModel : ObservableObject
 
         if (oldValue != null && newValue != null && oldValue.Id != newValue.Id && HasUnsavedActaChanges)
         {
-            var msg = Loc("Acta_Unsaved_Prompt_Message");
-            var title = Loc("Acta_Unsaved_Prompt_Title");
-            var res = MessageBox.Show(msg, title, MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
-            if (res == MessageBoxResult.Yes)
+            var res = ConfirmHandler(new ConfirmRequest(
+                Loc("Acta_Unsaved_Prompt_Title"),
+                Loc("Acta_Unsaved_Prompt_Message"),
+                Loc("Common_Save"),
+                Loc("Common_Cancel"),
+                Destructive: false,
+                AlternativeText: Loc("Confirm_Discard")));
+            if (res == ConfirmResult.Confirm)
             {
                 oldValue.Version.MarkdownContent = EditableActaMarkdown;
                 oldValue.Version.LastModifiedAt = DateTimeOffset.Now;
@@ -4512,7 +4935,7 @@ public partial class MainViewModel : ObservableObject
                     _repository.SaveMeetingAsync(targetMeeting).SafeFireAndForget(_logger, "ActaUnsavedPrompt_SaveMeeting");
                 }
             }
-            else if (res == MessageBoxResult.Cancel)
+            else if (res == ConfirmResult.Cancel)
             {
                 Application.Current?.Dispatcher?.BeginInvoke(new Action(() =>
                 {
@@ -4671,7 +5094,7 @@ public partial class MainViewModel : ObservableObject
             await _repository.SaveMeetingAsync(meeting);
         }
 
-        StatusMessage = "Cambios guardados en el acta.";
+        Notify("Cambios guardados en el acta.");
     }
 
     [RelayCommand]
@@ -4689,7 +5112,7 @@ public partial class MainViewModel : ObservableObject
 
         EditableActaMarkdown = SelectedActaVersion.OriginalAiMarkdownContent;
         await SaveActaChangesAsync();
-        StatusMessage = "Se ha restaurado el contenido original del acta.";
+        Notify("Se ha restaurado el contenido original del acta.");
     }
 
     #region Delete Acta Version Modal & Operations
@@ -4775,7 +5198,7 @@ public partial class MainViewModel : ObservableObject
             UpdateAvailableActaVersions(meeting, versionIdToSelect);
 
             // 5. Si la reunión estaba en el Historial, refrescar sus badges y vista previa
-            var histItem = SavedMeetings.FirstOrDefault(m => m.Id == meeting.Id);
+            var histItem = FindHistoryItem(meeting.Id);
             histItem?.RefreshStatus();
             if (SelectedHistoricalMeeting?.Id == meeting.Id)
             {
@@ -4786,7 +5209,7 @@ public partial class MainViewModel : ObservableObject
             // 6. Cerrar el modal de confirmación manteniendo el modal de acta abierto
             IsDeleteActaVersionModalOpen = false;
             ActaVersionToDelete = null;
-            StatusMessage = Loc("DeleteActaVersion_Success_Status");
+            Notify(Loc("DeleteActaVersion_Success_Status"));
         }
         catch (Exception ex)
         {
@@ -4801,8 +5224,7 @@ public partial class MainViewModel : ObservableObject
 
     #endregion
 
-    [RelayCommand]
-    private void OpenAiConfig()
+    private void PrepareAiConfig()
     {
         CheckConfiguredApiKey();
         ApiKeyInput = string.Empty;
@@ -4811,50 +5233,41 @@ public partial class MainViewModel : ObservableObject
         IsOpenRouterTestSuccess = null;
         CustomServerConnectionTestResult = string.Empty;
         IsCustomServerTestSuccess = null;
-        IsAiConfigModalOpen = true;
     }
 
     [RelayCommand]
-    private void CloseAiConfig()
-    {
-        IsAiConfigModalOpen = false;
-        if (IsOpenedFromGlobalSettings)
-        {
-            IsOpenedFromGlobalSettings = false;
-            IsGlobalSettingsModalOpen = true;
-        }
-    }
+    private void OpenAiConfig() => ShowSettingsSection(SettingsSectionAi);
 
     [RelayCommand]
     private void SaveApiKey()
     {
         if (string.IsNullOrWhiteSpace(ApiKeyInput))
         {
-            MessageBox.Show(Loc("Msg_OpenRouter_Empty"), Loc("Msg_OpenRouter_Empty_Title"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            NotifyWarning(Loc("Msg_OpenRouter_Empty"));
             return;
         }
 
         _secureStorage.SaveSecret(OpenRouterActaService.OpenRouterApiKeyStorageKey, ApiKeyInput.Trim());
         CheckConfiguredApiKey();
         ApiKeyInput = string.Empty;
-        StatusMessage = "Clave de OpenRouter guardada de forma segura con Windows DPAPI.";
-        MessageBox.Show(Loc("Msg_OpenRouter_Saved"), Loc("Msg_OpenRouter_Saved_Title"), MessageBoxButton.OK, MessageBoxImage.Information);
+        Notify(Loc("Msg_OpenRouter_Saved"));
     }
 
     [RelayCommand]
     private void DeleteApiKey()
     {
-        var result = MessageBox.Show(
-            Loc("Msg_OpenRouter_Delete_Confirm"),
+        var confirmed = Confirm(
             Loc("Msg_OpenRouter_Delete_Confirm_Title"),
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Question);
+            Loc("Msg_OpenRouter_Delete_Confirm"),
+            Loc("Confirm_DeleteKey"),
+            Loc("Common_Cancel"),
+            destructive: true);
 
-        if (result == MessageBoxResult.Yes)
+        if (confirmed)
         {
             _secureStorage.DeleteSecret(OpenRouterActaService.OpenRouterApiKeyStorageKey);
             CheckConfiguredApiKey();
-            StatusMessage = "Clave de OpenRouter eliminada del almacenamiento seguro.";
+            Notify("Clave de OpenRouter eliminada del almacenamiento seguro.");
         }
     }
 
@@ -4914,13 +5327,7 @@ public partial class MainViewModel : ObservableObject
     {
         if (string.IsNullOrWhiteSpace(CustomAiEndpoint))
         {
-            MessageBox.Show(Loc("Msg_CustomServer_Endpoint_Required"), Loc("Msg_CustomServer_Endpoint_Required_Title"), MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-
-        if (string.IsNullOrWhiteSpace(CustomAiModel))
-        {
-            MessageBox.Show(Loc("Msg_CustomServer_Model_Required"), Loc("Msg_CustomServer_Model_Required_Title"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            NotifyWarning(Loc("Msg_CustomServer_Endpoint_Required"));
             return;
         }
 
@@ -4932,24 +5339,24 @@ public partial class MainViewModel : ObservableObject
 
         SaveCurrentUserSettings();
         CheckConfiguredApiKey();
-        StatusMessage = "Configuración del Servidor personalizado guardada de forma segura con Windows DPAPI.";
-        MessageBox.Show(Loc("Msg_CustomServer_Saved"), Loc("Msg_CustomServer_Saved_Title"), MessageBoxButton.OK, MessageBoxImage.Information);
+        Notify(Loc("Msg_CustomServer_Saved"));
     }
 
     [RelayCommand]
     private void DeleteCustomServerApiKey()
     {
-        var result = MessageBox.Show(
-            Loc("Msg_CustomServer_Delete_Confirm"),
+        var confirmed = Confirm(
             Loc("Msg_CustomServer_Delete_Confirm_Title"),
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Question);
+            Loc("Msg_CustomServer_Delete_Confirm"),
+            Loc("Confirm_DeleteKey"),
+            Loc("Common_Cancel"),
+            destructive: true);
 
-        if (result == MessageBoxResult.Yes)
+        if (confirmed)
         {
             _secureStorage.DeleteSecret(OpenAiCompatibleActaService.CustomServerApiKeyStorageKey);
             CheckConfiguredApiKey();
-            StatusMessage = "Clave del Servidor personalizado eliminada del almacenamiento seguro.";
+            Notify("Clave del Servidor personalizado eliminada del almacenamiento seguro.");
         }
     }
 
@@ -4963,7 +5370,8 @@ public partial class MainViewModel : ObservableObject
         try
         {
             var ep = CustomAiEndpoint?.Trim();
-            var mdl = CustomAiModel?.Trim();
+            // Se prueba el modelo marcado en la lista o, si no hay ninguno marcado, el primero.
+            var mdl = (CustomServerModelList.SelectedModel ?? CustomServerModelList.Models.FirstOrDefault())?.Trim();
             var key = !string.IsNullOrWhiteSpace(CustomServerApiKeyInput)
                 ? CustomServerApiKeyInput.Trim()
                 : _secureStorage.GetSecret(OpenAiCompatibleActaService.CustomServerApiKeyStorageKey)?.Trim();
@@ -4977,7 +5385,7 @@ public partial class MainViewModel : ObservableObject
 
             if (string.IsNullOrWhiteSpace(mdl))
             {
-                CustomServerConnectionTestResult = "✕ No se pudo conectar: Debe indicar el Modelo para probar la conexión.";
+                CustomServerConnectionTestResult = Loc("AiModels_Test_NoModel");
                 IsCustomServerTestSuccess = false;
                 return;
             }
@@ -5003,7 +5411,7 @@ public partial class MainViewModel : ObservableObject
                 result = await tempService.TestConnectionAsync(ep, mdl, key);
             }
 
-            CustomServerConnectionTestResult = result.Message;
+            CustomServerConnectionTestResult = $"{result.Message} · {mdl}";
             IsCustomServerTestSuccess = result.Success;
         }
         catch (Exception ex)
@@ -5033,38 +5441,38 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        var isCustomServer = SelectedAiModel?.Id == OpenAiCompatibleActaService.CustomServerModelId;
+        var isCustomServer = IsActaCustomServerSelected;
+        var modelName = SelectedActaModel?.Trim();
+        ActaNeedsAiSetup = false;
+        CheckConfiguredApiKey();
+
+        if (string.IsNullOrWhiteSpace(modelName))
+        {
+            ActaErrorMessage = Loc(isCustomServer ? "Acta_Error_NoModel_Custom" : "Acta_Error_NoModel_OpenRouter");
+            ActaNeedsAiSetup = true;
+            return;
+        }
 
         if (isCustomServer)
         {
-            CheckConfiguredApiKey();
-            var ep = CustomAiEndpoint?.Trim();
-            var mdl = CustomAiModel?.Trim();
-            if (string.IsNullOrWhiteSpace(ep) || string.IsNullOrWhiteSpace(mdl) || !HasConfiguredCustomServerApiKey)
+            if (string.IsNullOrWhiteSpace(CustomAiEndpoint?.Trim()) || !HasConfiguredCustomServerApiKey)
             {
-                ActaErrorMessage = "Debe configurar el Servidor personalizado (Endpoint, Modelo y API Key) en Ajustes antes de generar el acta.";
-                SelectedAiConfigProvider = "CustomServer";
-                OpenAiConfig();
+                ActaErrorMessage = Loc("Acta_Error_CustomServer_NotConfigured");
+                ActaNeedsAiSetup = true;
                 return;
             }
         }
-        else
+        else if (!HasConfiguredApiKey)
         {
-            CheckConfiguredApiKey();
-            if (!HasConfiguredApiKey)
-            {
-                ActaErrorMessage = "Debe configurar su API Key de OpenRouter antes de generar el acta.";
-                SelectedAiConfigProvider = "OpenRouter";
-                OpenAiConfig();
-                return;
-            }
+            ActaErrorMessage = Loc("Acta_Error_OpenRouter_NoKey");
+            ActaNeedsAiSetup = true;
+            return;
         }
-
-        var modelName = SelectedAiModel?.Id ?? OpenRouterActaService.DefaultModel;
 
         var options = new ActaGenerationOptions
         {
-            ModelName = modelName,
+            // El servidor personalizado se elige con su id fijo; el modelo real va en CustomModelName.
+            ModelName = isCustomServer ? OpenAiCompatibleActaService.CustomServerModelId : modelName,
             Language = SelectedActaLanguage,
             DetailLevel = SelectedDetailLevel,
             IncludeParticipants = IncludeParticipants,
@@ -5073,7 +5481,7 @@ public partial class MainViewModel : ObservableObject
             IncludePendingQuestions = IncludePendingQuestions,
             IsImpersonal = IsImpersonalActa,
             Endpoint = isCustomServer ? CustomAiEndpoint : null,
-            CustomModelName = isCustomServer ? CustomAiModel : null,
+            CustomModelName = isCustomServer ? modelName : null,
             Progress = new Progress<string>(status =>
             {
                 ActaGenerationStatus = status;
@@ -5085,7 +5493,7 @@ public partial class MainViewModel : ObservableObject
             IsGeneratingActa = true;
             ActaErrorMessage = string.Empty;
             ActaGenerationStatus = isCustomServer
-                ? $"Conectando con Servidor personalizado ({CustomAiModel})..."
+                ? $"Conectando con Servidor personalizado ({modelName})..."
                 : $"Conectando con OpenRouter ({modelName})...";
 
             var result = await _aiActaService.GenerateActaAsync(meeting, options);
@@ -5099,7 +5507,7 @@ public partial class MainViewModel : ObservableObject
                     Language = options.Language,
                     DetailLevel = options.DetailLevel,
                     CreatedAt = DateTimeOffset.Now,
-                    ModelUsed = isCustomServer ? (CustomAiModel ?? "Custom Server") : modelName,
+                    ModelUsed = modelName,
                     MarkdownContent = result.MarkdownContent,
                     OriginalAiMarkdownContent = result.MarkdownContent,
                     FileName = $"acta_{DateTime.Now:yyyyMMdd_HHmmss}_{options.Language.ToString().ToLowerInvariant()}_{options.DetailLevel.ToString().ToLowerInvariant()}_{Guid.NewGuid().ToString("N")[..6]}.md"
@@ -5144,7 +5552,7 @@ public partial class MainViewModel : ObservableObject
                 }
 
                 StatusMessage = isCustomServer
-                    ? $"Acta ejecutiva generada con éxito utilizando Servidor personalizado ({CustomAiModel})."
+                    ? $"Acta ejecutiva generada con éxito utilizando Servidor personalizado ({modelName})."
                     : (result.StagesExecuted > 1
                         ? $"Acta ejecutiva generada con éxito en {result.StagesExecuted} etapas utilizando {modelName}."
                         : $"Acta ejecutiva generada con éxito utilizando {modelName}.");
@@ -5177,11 +5585,11 @@ public partial class MainViewModel : ObservableObject
         try
         {
             Clipboard.SetText(textToCopy);
-            StatusMessage = "Acta copiada al portapapeles.";
+            Notify("Acta copiada al portapapeles.");
         }
         catch (Exception ex)
         {
-            MessageBox.Show(LocFmt("Common_Clipboard_Error", ex.Message), Loc("Common_Warning"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            NotifyProblem(Loc("Msg_Banner_Clipboard_Failed"), ex.Message, NoticeSeverity.Warning);
         }
     }
 
@@ -5198,15 +5606,36 @@ public partial class MainViewModel : ObservableObject
             : "";
         var dialog = new Microsoft.Win32.SaveFileDialog
         {
-            FileName = $"{baseName}_acta{verSuffix}.md",
-            Filter = "Documento Markdown (*.md)|*.md|Todos los archivos (*.*)|*.*",
-            Title = "Guardar Acta de la Reunión"
+            FileName = $"{baseName}_acta{verSuffix}.docx",
+            Filter = Loc("Acta_Save_Filter"),
+            FilterIndex = 1,
+            AddExtension = true,
+            Title = Loc("Acta_Save_Dialog_Title")
         };
 
-        if (dialog.ShowDialog() == true)
+        if (dialog.ShowDialog() != true) return;
+
+        try
         {
-            System.IO.File.WriteAllText(dialog.FileName, textToExport);
-            StatusMessage = $"Acta guardada en: {dialog.FileName}";
+            var title = meeting?.Title;
+            var extension = System.IO.Path.GetExtension(dialog.FileName).ToLowerInvariant();
+            switch (extension)
+            {
+                case ".docx":
+                    System.IO.File.WriteAllBytes(dialog.FileName, ActaDocumentExporter.ToDocx(textToExport, title));
+                    break;
+                case ".pdf":
+                    System.IO.File.WriteAllBytes(dialog.FileName, ActaDocumentExporter.ToPdf(textToExport, title));
+                    break;
+                default:
+                    System.IO.File.WriteAllText(dialog.FileName, textToExport);
+                    break;
+            }
+            Notify(string.Format(Loc("Acta_Saved_Notice"), dialog.FileName));
+        }
+        catch (Exception ex)
+        {
+            NotifyProblem(Loc("Acta_Save_Failed"), ex.Message, NoticeSeverity.Warning);
         }
     }
 
@@ -5286,8 +5715,7 @@ public partial class MainViewModel : ObservableObject
     {
         Application.Current?.Dispatcher.InvokeAsync(() =>
         {
-            StatusMessage = errorMessage;
-            MessageBox.Show(errorMessage, Loc("Common_Audio_Device_Warning"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            NotifyWarning(errorMessage);
         });
     }
 
@@ -5603,6 +6031,7 @@ public partial class MainViewModel : ObservableObject
         try
         {
             var available = _modelManager.GetAvailableModels();
+            UpdateTranscriptionModelAvailability(available);
             ModelCatalog.Clear();
 
             // 1. Modelos ASR
@@ -5691,6 +6120,25 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
+    private void UpdateTranscriptionModelAvailability(IReadOnlyList<TranscriptionModelInfo> availableModels)
+    {
+        var modelsBySize = availableModels.ToDictionary(model => model.Size);
+        foreach (var option in AvailableLiveModels.Concat(AvailableFinalModels))
+        {
+            if (!option.ModelSize.HasValue)
+            {
+                continue;
+            }
+
+            bool isAvailable = modelsBySize.TryGetValue(option.ModelSize.Value, out var model) && model.IsDownloaded;
+            option.IsAvailable = isAvailable;
+            option.AvailabilityTooltip = isAvailable ? null : Loc("Models_NotInstalled_Tooltip");
+        }
+
+        // Los selectores de modelo final ofrecen cualquier modelo descargado: se rehacen al cambiar la lista
+        RefreshAllModelOptions();
+    }
+
     [RelayCommand]
     private async Task DownloadModelCardAsync(WhisperModelCardViewModel? card)
     {
@@ -5698,17 +6146,13 @@ public partial class MainViewModel : ObservableObject
 
         if (card.IsDownloaded)
         {
-            MessageBox.Show($"El modelo '{card.Name}' ya está completamente instalado.", "Modelo instalado", MessageBoxButton.OK, MessageBoxImage.Information);
+            ShowToast(LocFmt("Msg_Model_Already_Installed", card.Name));
             return;
         }
 
         if (!IsModelsDirectoryAccessible)
         {
-            MessageBox.Show(
-                LocFmt("Msg_Model_Location_Unavailable", CurrentModelsDirectory),
-                Loc("Msg_Model_Location_Unavailable_Title"),
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+            NotifyWarning(LocFmt("Msg_Model_Location_Unavailable", CurrentModelsDirectory));
             return;
         }
 
@@ -5762,7 +6206,7 @@ public partial class MainViewModel : ObservableObject
             card.IsIncomplete = false;
             card.IsDownloading = false;
             card.StatusText = "Instalado";
-            StatusMessage = $"Modelo {card.Name} descargado y listo para uso local.";
+            Notify($"Modelo {card.Name} descargado y listo para uso local.");
             RefreshModelCatalog();
             RefreshFirstRunModelsStatus();
         }
@@ -5779,10 +6223,9 @@ public partial class MainViewModel : ObservableObject
         {
             card.IsDownloading = false;
             card.ProgressText = string.Empty;
-            StatusMessage = $"Error al descargar {card.Name}: {ex.Message}";
             RefreshModelCatalog();
             RefreshFirstRunModelsStatus();
-            MessageBox.Show(LocFmt("Msg_Model_Download_Error", card.Name, ex.Message), Loc("Msg_Model_Download_Error_Title"), MessageBoxButton.OK, MessageBoxImage.Error);
+            NotifyProblem(LocFmt("Msg_Banner_Model_Download_Failed", card.Name), ex.Message);
         }
         finally
         {
@@ -5802,13 +6245,14 @@ public partial class MainViewModel : ObservableObject
     {
         if (card == null) return;
 
-        var confirm = MessageBox.Show(
-            LocFmt("Msg_Model_Delete_Confirm", card.Name, card.FormattedSize),
+        var confirmed = Confirm(
             Loc("Msg_Model_Delete_Confirm_Title"),
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Question);
+            LocFmt("Msg_Model_Delete_Confirm", card.Name, card.FormattedSize),
+            Loc("Confirm_DeleteModel"),
+            Loc("Common_Cancel"),
+            destructive: true);
 
-        if (confirm == MessageBoxResult.Yes)
+        if (confirmed)
         {
             if (card.ModelSize.HasValue)
             {
@@ -5845,7 +6289,7 @@ public partial class MainViewModel : ObservableObject
 
             RefreshModelCatalog();
             RefreshFirstRunModelsStatus();
-            StatusMessage = $"Modelo '{card.Name}' eliminado.";
+            Notify($"Modelo '{card.Name}' eliminado.");
         }
     }
 
@@ -5869,11 +6313,7 @@ public partial class MainViewModel : ObservableObject
             var (isValid, errorMessage) = ModelStorageManager.ValidateDestination(CurrentModelsDirectory, targetDir);
             if (!isValid)
             {
-                MessageBox.Show(
-                    errorMessage ?? Loc("Msg_Model_Folder_Invalid_Default"),
-                    Loc("Msg_Model_Folder_Invalid_Title"),
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Warning);
+                NotifyWarning(errorMessage ?? Loc("Msg_Model_Folder_Invalid_Default"));
                 return;
             }
 
@@ -5887,29 +6327,17 @@ public partial class MainViewModel : ObservableObject
 
             if (totalCount > 0)
             {
-                MessageBox.Show(
-                    $"Se ha configurado la ubicación de modelos en:\n{targetDir}\n\nSe detectaron {totalCount} modelo(s) compatible(s) ya existente(s) en esta carpeta.",
-                    "Ubicación de modelos actualizada",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
+                Notify(LocFmt("Msg_Model_Location_Updated_Found", targetDir, totalCount));
             }
             else
             {
-                MessageBox.Show(
-                    $"Se ha configurado la ubicación de modelos en:\n{targetDir}\n\nLa carpeta seleccionada no contiene modelos previamente descargados.",
-                    "Ubicación de modelos actualizada",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
+                Notify(LocFmt("Msg_Model_Location_Updated_Empty", targetDir));
             }
         }
         catch (Exception ex)
         {
             _logger?.LogError(ex, "Error al aplicar la carpeta de modelos {Path}.", EditableModelsDirectory);
-            MessageBox.Show(
-                $"No se pudo configurar la carpeta seleccionada:\n{ex.Message}",
-                "Error en la ruta de modelos",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+            NotifyProblem(Loc("Msg_Banner_Model_Folder_Failed"), ex.Message, NoticeSeverity.Warning);
         }
     }
 
@@ -5937,11 +6365,7 @@ public partial class MainViewModel : ObservableObject
             var (isValid, errorMessage) = ModelStorageManager.ValidateDestination(CurrentModelsDirectory, selectedFolder);
             if (!isValid)
             {
-                MessageBox.Show(
-                    errorMessage ?? Loc("Msg_Model_Folder_Invalid_Default"),
-                    Loc("Msg_Model_Folder_Invalid_Title"),
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Warning);
+                NotifyWarning(errorMessage ?? Loc("Msg_Model_Folder_Invalid_Default"));
                 return;
             }
 
@@ -5955,29 +6379,17 @@ public partial class MainViewModel : ObservableObject
 
             if (totalCount > 0)
             {
-                MessageBox.Show(
-                    $"Se ha configurado la ubicación de modelos en:\n{selectedFolder}\n\nSe detectaron {totalCount} modelo(s) compatible(s) ya existente(s) en esta carpeta.",
-                    "Ubicación de modelos actualizada",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
+                Notify(LocFmt("Msg_Model_Location_Updated_Found", selectedFolder, totalCount));
             }
             else
             {
-                MessageBox.Show(
-                    $"Se ha configurado la ubicación de modelos en:\n{selectedFolder}\n\nLa carpeta seleccionada no contiene modelos previamente descargados.",
-                    "Ubicación de modelos actualizada",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
+                Notify(LocFmt("Msg_Model_Location_Updated_Empty", selectedFolder));
             }
         }
         catch (Exception ex)
         {
             _logger?.LogError(ex, "Error al cambiar la ubicación de los modelos.");
-            MessageBox.Show(
-                LocFmt("Msg_Model_Change_Error", ex.Message),
-                Loc("Msg_Model_Change_Error_Title"),
-                MessageBoxButton.OK,
-                MessageBoxImage.Error);
+            NotifyProblem(Loc("Msg_Banner_Model_Location_Failed"), ex.Message);
         }
     }
 
@@ -5994,13 +6406,13 @@ public partial class MainViewModel : ObservableObject
     {
         if (IsMovingModels || string.IsNullOrWhiteSpace(PendingModelsDirectory)) return;
 
-        var warn = MessageBox.Show(
-            Loc("Msg_Model_Change_Without_Move"),
+        var changeAnyway = Confirm(
             Loc("Msg_Model_Change_Without_Move_Title"),
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Warning);
+            Loc("Msg_Model_Change_Without_Move"),
+            Loc("Confirm_ChangeWithoutMove"),
+            Loc("Common_Cancel"));
 
-        if (warn != MessageBoxResult.Yes) return;
+        if (!changeAnyway) return;
 
         var target = PendingModelsDirectory;
         IsMoveModelsModalOpen = false;
@@ -6059,11 +6471,7 @@ public partial class MainViewModel : ObservableObject
                     IsMoveModelsModalOpen = false;
                     PendingModelsDirectory = null;
                     ApplyNewModelsDirectory(target);
-                    MessageBox.Show(
-                        LocFmt("Msg_Model_Migrate_Success", target),
-                        Loc("Msg_Model_Migrate_Success_Title"),
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Information);
+                    Notify(LocFmt("Msg_Model_Migrate_Success", target));
                 }
 
                 if (Application.Current?.Dispatcher != null && !Application.Current.Dispatcher.CheckAccess())
@@ -6082,11 +6490,7 @@ public partial class MainViewModel : ObservableObject
                     IsMovingModels = false;
                     IsMoveModelsModalOpen = false;
                     PendingModelsDirectory = null;
-                    MessageBox.Show(
-                        Loc("Msg_Model_Migrate_Cancelled"),
-                        Loc("Msg_Model_Migrate_Cancelled_Title"),
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Information);
+                    Notify(Loc("Msg_Model_Migrate_Cancelled"));
                 }
 
                 if (Application.Current?.Dispatcher != null && !Application.Current.Dispatcher.CheckAccess())
@@ -6168,25 +6572,15 @@ public partial class MainViewModel : ObservableObject
         {
             IsLoadingHistory = true;
             var all = await _repository.GetAllMeetingsAsync();
-            var query = HistorySearchQuery?.Trim() ?? string.Empty;
-
-            var filtered = all.AsEnumerable();
-            if (!string.IsNullOrWhiteSpace(query))
-            {
-                filtered = filtered.Where(m =>
-                    (!string.IsNullOrEmpty(m.Title) && m.Title.Contains(query, StringComparison.OrdinalIgnoreCase)) ||
-                    m.Date.ToString("dd/MM/yyyy").Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                    m.Transcript.Any(t => !string.IsNullOrEmpty(t.Text) && t.Text.Contains(query, StringComparison.OrdinalIgnoreCase)));
-            }
-
-            var sorted = filtered.OrderByDescending(m => m.Date).ToList();
             var prevId = SelectedHistoricalMeeting?.Id;
 
-            SavedMeetings.Clear();
-            foreach (var m in sorted)
+            _allSavedMeetings.Clear();
+            foreach (var m in all.OrderByDescending(m => m.Date))
             {
-                SavedMeetings.Add(new MeetingHistoryItemViewModel(m));
+                _allSavedMeetings.Add(CreateHistoryItem(m));
             }
+            RefreshRecordingFlags();
+            ApplyHistoryFilter();
 
             if (!string.IsNullOrEmpty(prevId))
             {
@@ -6209,9 +6603,96 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    partial void OnHistorySearchQueryChanged(string value)
+    // La búsqueda filtra en memoria sobre la lista ya cargada: no vuelve a leer el disco en cada tecla (F12)
+    partial void OnHistorySearchQueryChanged(string value) => ApplyHistoryFilter();
+
+    /// <summary>Todas las reuniones guardadas; <see cref="SavedMeetings"/> es la parte que cumple la búsqueda.</summary>
+    private readonly List<MeetingHistoryItemViewModel> _allSavedMeetings = new();
+
+    public bool HasNoMeetings => !IsLoadingHistory && _allSavedMeetings.Count == 0;
+
+    public bool HasNoSearchResults => _allSavedMeetings.Count > 0 && SavedMeetings.Count == 0;
+
+    public string NoSearchResultsText => LocFmt("Home_NoResults", HistorySearchQuery?.Trim() ?? string.Empty);
+
+    private MeetingHistoryItemViewModel CreateHistoryItem(Meeting meeting)
     {
-        LoadSavedMeetingsAsync().SafeFireAndForget(_logger, "History_OnSearchQueryChanged");
+        var hasScreenshots = false;
+        try
+        {
+            var dir = System.IO.Path.Combine(_repository.GetMeetingDirectoryPath(meeting),
+                DictaMeeting.ScreenCapture.Storage.ScreenshotStorageService.DefaultFolderName);
+            hasScreenshots = System.IO.Directory.Exists(dir) && System.IO.Directory.EnumerateFiles(dir).Any();
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogDebug(ex, "No se pudo comprobar la carpeta de capturas de {MeetingId}.", meeting.Id);
+        }
+
+        return new MeetingHistoryItemViewModel(meeting) { HasScreenshots = hasScreenshots };
+    }
+
+    private MeetingHistoryItemViewModel? FindHistoryItem(string meetingId) =>
+        _allSavedMeetings.FirstOrDefault(m => m.Id == meetingId);
+
+    /// <summary>Añade una reunión al principio de la lista (o la sustituye si ya estaba).</summary>
+    private MeetingHistoryItemViewModel AddOrReplaceHistoryItem(Meeting meeting)
+    {
+        var item = CreateHistoryItem(meeting);
+        var existing = FindHistoryItem(meeting.Id);
+        if (existing != null)
+        {
+            _allSavedMeetings[_allSavedMeetings.IndexOf(existing)] = item;
+        }
+        else
+        {
+            _allSavedMeetings.Insert(0, item);
+        }
+
+        RefreshRecordingFlags();
+        ApplyHistoryFilter();
+        if (SelectedHistoricalMeeting?.Id == meeting.Id)
+        {
+            SelectedHistoricalMeeting = item;
+        }
+        return item;
+    }
+
+    private void RemoveHistoryItem(string meetingId)
+    {
+        var existing = FindHistoryItem(meetingId);
+        if (existing == null) return;
+        _allSavedMeetings.Remove(existing);
+        ApplyHistoryFilter();
+    }
+
+    private void ApplyHistoryFilter()
+    {
+        var query = HistorySearchQuery?.Trim() ?? string.Empty;
+        var visible = _allSavedMeetings.Where(m => m.Matches(query)).ToList();
+
+        if (!visible.SequenceEqual(SavedMeetings))
+        {
+            SavedMeetings.Clear();
+            foreach (var item in visible)
+            {
+                SavedMeetings.Add(item);
+            }
+        }
+
+        OnPropertyChanged(nameof(HasNoMeetings));
+        OnPropertyChanged(nameof(HasNoSearchResults));
+        OnPropertyChanged(nameof(NoSearchResultsText));
+    }
+
+    /// <summary>Marca en la lista la reunión que se está grabando.</summary>
+    private void RefreshRecordingFlags()
+    {
+        var recordingId = IsRecording ? _meetingService.CurrentMeeting?.Id : null;
+        foreach (var item in _allSavedMeetings)
+        {
+            item.IsRecordingNow = recordingId != null && item.Id == recordingId;
+        }
     }
 
     partial void OnSelectedHistoricalMeetingChanged(MeetingHistoryItemViewModel? value)
@@ -6219,17 +6700,12 @@ public partial class MainViewModel : ObservableObject
         IsEditingHistoricalTitle = false;
         EditingHistoricalTitleText = string.Empty;
 
+        // Seleccionar una reunión de la lista ya no la carga en la página de reunión (F4):
+        // solo se abre con un clic explícito (OpenMeetingCommand)
         if (value != null)
         {
             value.RefreshStatus();
             SelectedHistoryActaMarkdown = value.Meeting.ActaMarkdown ?? string.Empty;
-
-            // Cargar automáticamente en la vista de Reunión la reunión seleccionada mientras se navega por el Historial
-            if (!IsRecording && !IsStartingMeeting)
-            {
-                value.Meeting.SyncParticipantsFromTranscript();
-                LoadMeetingIntoWorkspace(value.Meeting);
-            }
         }
         else
         {
@@ -6252,13 +6728,14 @@ public partial class MainViewModel : ObservableObject
         IsPostProcessing = _meetingProcessingService.IsProcessing && _meetingProcessingService.CurrentMeetingId == meeting.Id;
         if (IsPostProcessing)
         {
-            var histItem = SavedMeetings.FirstOrDefault(m => m.Id == meeting.Id);
+            var histItem = FindHistoryItem(meeting.Id);
             PostProcessingProgress = histItem?.Meeting.ProcessingProgress ?? 0.0;
             PostProcessingStatusText = histItem?.Meeting.ProcessingStatusText ?? "Procesando...";
             CanCancelPostProcessing = true;
         }
 
         MeetingTitle = meeting.Title;
+        _isNewMeetingTitleCustomized = false;
         Organizer = meeting.Organizer ?? string.Empty;
         Company = meeting.Company ?? string.Empty;
         MeetingFolderPath = _repository.GetMeetingDirectoryPath(meeting);
@@ -6335,7 +6812,7 @@ public partial class MainViewModel : ObservableObject
                     }
 
                     _repository.SaveMeetingAsync(meeting, CancellationToken.None).SafeFireAndForget(_logger, "WorkspaceSpeakerCommitted_SaveMeeting");
-                    var histItem = SavedMeetings.FirstOrDefault(m => m.Id == meeting.Id);
+                    var histItem = FindHistoryItem(meeting.Id);
                     histItem?.RefreshStatus();
                 },
                 availableRealParticipants: RealParticipants);
@@ -6390,6 +6867,16 @@ public partial class MainViewModel : ObservableObject
             _logger?.LogWarning(ex, "Fallo no crítico al configurar el reproductor de audio.");
         }
 
+        // Línea de tiempo de revisión: capturas, marcas en la transcripción y franja de voces
+        try
+        {
+            LoadReviewTimeline(meeting);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Fallo no crítico al cargar las capturas de la reunión.");
+        }
+
         // 7. Resumen
         LiveSummaryCards.Clear();
         if (meeting.SummarySegments != null && meeting.SummarySegments.Count > 0)
@@ -6438,13 +6925,13 @@ public partial class MainViewModel : ObservableObject
 
         if (IsRecording || IsStartingMeeting)
         {
-            var confirm = MessageBox.Show(
-                Loc("Common_Active_Recording_Msg"),
+            var stopFirst = Confirm(
                 Loc("Common_Active_Recording_Title"),
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Question);
+                Loc("Common_Active_Recording_Msg"),
+                Loc("Confirm_StopAndOpen"),
+                Loc("Confirm_KeepRecording"));
 
-            if (confirm != MessageBoxResult.Yes) return;
+            if (!stopFirst) return;
             await StopMeetingAsync();
         }
 
@@ -6458,14 +6945,14 @@ public partial class MainViewModel : ObservableObject
             LoadMeetingIntoWorkspace(freshMeeting);
 
             // Cambiar a la pestaña principal "Reunión"
-            SelectedNavigationTab = 0;
+            SelectedNavigationTab = MeetingPageTab;
             StatusMessage = $"Reunión '{freshMeeting.Title}' abierta en el espacio de trabajo.";
         }
         catch (Exception ex)
         {
             _logger?.LogError(ex, "Error al abrir la reunión {MeetingId} en el espacio de trabajo.", targetItem.Id);
             CrashDiagnosticTracker.RecordCrashReport(ex, $"MainViewModel.OpenMeetingAsync ({targetItem.Id})", isTerminating: false);
-            StatusMessage = $"No se pudo abrir la reunión: {ex.Message}";
+            NotifyProblem(Loc("Msg_Banner_Open_Meeting_Failed"), ex.Message);
         }
     }
 
@@ -6508,6 +6995,7 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(IsAudioMuted));
         OnPropertyChanged(nameof(AudioVolumeToolTip));
         OnPropertyChanged(nameof(AudioPlayPauseButtonToolTip));
+        SyncPreparationAudioMonitoring();
     }
 
     private void UpdateHistoricalSpeakerDisplayName(string speakerId, string newDisplayName)
@@ -6547,10 +7035,11 @@ public partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void OpenHistoricalMeetingFolder()
+    private void OpenHistoricalMeetingFolder(MeetingHistoryItemViewModel? item = null)
     {
-        if (SelectedHistoricalMeeting == null) return;
-        var dir = _repository.GetMeetingDirectoryPath(SelectedHistoricalMeeting.Meeting);
+        var target = item ?? SelectedHistoricalMeeting;
+        if (target == null) return;
+        var dir = _repository.GetMeetingDirectoryPath(target.Meeting);
         if (System.IO.Directory.Exists(dir))
         {
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
@@ -6561,15 +7050,16 @@ public partial class MainViewModel : ObservableObject
         }
         else
         {
-            MessageBox.Show(LocFmt("Msg_Meeting_Folder_NotExists", dir), Loc("Common_Folder_NotFound_Title"), MessageBoxButton.OK, MessageBoxImage.Information);
+            NotifyWarning(LocFmt("Msg_Meeting_Folder_NotExists", dir));
         }
     }
 
     [RelayCommand]
-    private void ExportHistoricalMarkdown()
+    private void ExportHistoricalMarkdown(MeetingHistoryItemViewModel? item = null)
     {
-        if (SelectedHistoricalMeeting == null) return;
-        var baseName = _repository.GetMeetingFileBaseName(SelectedHistoricalMeeting.Meeting);
+        var target = item ?? SelectedHistoricalMeeting;
+        if (target == null) return;
+        var baseName = _repository.GetMeetingFileBaseName(target.Meeting);
         var dialog = new Microsoft.Win32.SaveFileDialog
         {
             FileName = $"{baseName}_transcript.md",
@@ -6578,16 +7068,17 @@ public partial class MainViewModel : ObservableObject
         };
         if (dialog.ShowDialog() == true)
         {
-            System.IO.File.WriteAllText(dialog.FileName, _documentExporter.ExportToMarkdown(SelectedHistoricalMeeting.Meeting));
-            StatusMessage = $"Transcripción exportada a: {dialog.FileName}";
+            System.IO.File.WriteAllText(dialog.FileName, _documentExporter.ExportToMarkdown(target.Meeting));
+            Notify($"Transcripción exportada a: {dialog.FileName}");
         }
     }
 
     [RelayCommand]
-    private void ExportHistoricalPlainText()
+    private void ExportHistoricalPlainText(MeetingHistoryItemViewModel? item = null)
     {
-        if (SelectedHistoricalMeeting == null) return;
-        var baseName = _repository.GetMeetingFileBaseName(SelectedHistoricalMeeting.Meeting);
+        var target = item ?? SelectedHistoricalMeeting;
+        if (target == null) return;
+        var baseName = _repository.GetMeetingFileBaseName(target.Meeting);
         var dialog = new Microsoft.Win32.SaveFileDialog
         {
             FileName = $"{baseName}_transcript.txt",
@@ -6596,16 +7087,17 @@ public partial class MainViewModel : ObservableObject
         };
         if (dialog.ShowDialog() == true)
         {
-            System.IO.File.WriteAllText(dialog.FileName, _documentExporter.ExportToPlainText(SelectedHistoricalMeeting.Meeting));
-            StatusMessage = $"Transcripción exportada a: {dialog.FileName}";
+            System.IO.File.WriteAllText(dialog.FileName, _documentExporter.ExportToPlainText(target.Meeting));
+            Notify($"Transcripción exportada a: {dialog.FileName}");
         }
     }
 
     [RelayCommand]
-    private void ExportHistoricalJson()
+    private void ExportHistoricalJson(MeetingHistoryItemViewModel? item = null)
     {
-        if (SelectedHistoricalMeeting == null) return;
-        var baseName = _repository.GetMeetingFileBaseName(SelectedHistoricalMeeting.Meeting);
+        var target = item ?? SelectedHistoricalMeeting;
+        if (target == null) return;
+        var baseName = _repository.GetMeetingFileBaseName(target.Meeting);
         var dialog = new Microsoft.Win32.SaveFileDialog
         {
             FileName = $"{baseName}_meeting.json",
@@ -6614,8 +7106,8 @@ public partial class MainViewModel : ObservableObject
         };
         if (dialog.ShowDialog() == true)
         {
-            System.IO.File.WriteAllText(dialog.FileName, _documentExporter.ExportToJson(SelectedHistoricalMeeting.Meeting));
-            StatusMessage = $"Archivo JSON exportado a: {dialog.FileName}";
+            System.IO.File.WriteAllText(dialog.FileName, _documentExporter.ExportToJson(target.Meeting));
+            Notify($"Archivo JSON exportado a: {dialog.FileName}");
         }
     }
 

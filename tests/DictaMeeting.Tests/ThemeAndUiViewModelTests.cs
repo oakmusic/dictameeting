@@ -20,10 +20,13 @@ public class ThemeAndUiViewModelTests
     }
 
     [Fact]
-    public void ThemeManager_DefaultsToLightMode()
+    public void ThemeManager_DefaultMode_IsSystem_AndLightModeResolvesToLight()
     {
-        // El requerimiento del usuario pide que por defecto sea Modo Claro (IsDarkMode == false)
-        Assert.False(ThemeManager.IsDarkMode);
+        // Por defecto la app sigue a Windows; «Claro» y «Oscuro» son elecciones explícitas.
+        Assert.Equal(DictaMeeting.App.Services.ThemeMode.System, default(DictaMeeting.App.Services.ThemeMode));
+        Assert.False(ThemeManager.Resolve(DictaMeeting.App.Services.ThemeMode.Light));
+        Assert.True(ThemeManager.Resolve(DictaMeeting.App.Services.ThemeMode.Dark));
+        Assert.Equal(ThemeManager.IsWindowsInDarkMode(), ThemeManager.Resolve(DictaMeeting.App.Services.ThemeMode.System));
     }
 
     [Fact]
@@ -282,8 +285,7 @@ public class ThemeAndUiViewModelTests
             // 3. Modelos y lenguaje
             vm.CaptureMicrophone = true;
             vm.CaptureSystemAudio = true;
-            Assert.Contains("En vivo (", vm.ModelsSummary);
-            Assert.Contains("Procesado (", vm.ModelsSummary);
+            Assert.Contains("Transcripción: ", vm.ModelsSummary);
             Assert.NotNull(vm.LanguageDisplayShort);
         }
         finally

@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Windows.Graphics.Capture requiere las proyecciones WinRT del SDK de Windows 10 (19041) -->
+    <TargetFramework>net9.0-windows10.0.19041.0</TargetFramework>
+    <!-- La aplicación sigue arrancando en Windows 10 1809; la captura se habilita solo en 1903+ -->
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.12" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DictaMeeting.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
+using DictaMeeting.Infrastructure.Export;
 using DictaMeeting.Meetings.Enums;
 using DictaMeeting.Meetings.Interfaces;
 using DictaMeeting.Meetings.Models;
@@ -71,21 +72,38 @@ public class LocalFileMeetingRepository : IMeetingRepository
         return Path.Combine(normalized, "Meetings");
     }
 
+    /// <summary>
+    /// Carpeta de la reunión. El nombre se deriva del título solo la primera vez y después queda fijo
+    /// (<see cref="Meeting.StorageFolderName"/>): renombrar la reunión no debe crear una segunda carpeta.
+    /// </summary>
     public string GetMeetingDirectoryPath(Meeting meeting)
     {
-        var safeTitle = MakeValidFileName(meeting.Title);
-        var time = meeting.StartTime?.LocalDateTime ?? meeting.Date;
-        var datePrefix = time.ToString("yyyy-MM-dd");
-        var folderName = $"{datePrefix}_{safeTitle}_{meeting.Id[..6]}";
-        return Path.Combine(_baseDirectory, folderName);
+        if (string.IsNullOrWhiteSpace(meeting.StorageFolderName))
+        {
+            var safeTitle = MakeValidFileName(meeting.Title);
+            var time = meeting.StartTime?.LocalDateTime ?? meeting.Date;
+            var datePrefix = time.ToString("yyyy-MM-dd");
+            meeting.StorageFolderName = $"{datePrefix}_{safeTitle}_{meeting.Id[..6]}";
+        }
+
+        return Path.Combine(_baseDirectory, meeting.StorageFolderName);
     }
 
+    /// <summary>
+    /// Prefijo de los archivos de la reunión, fijo por el mismo motivo que la carpeta
+    /// (<see cref="Meeting.StorageFileBaseName"/>).
+    /// </summary>
     public string GetMeetingFileBaseName(Meeting meeting)
     {
-        var safeTitle = MakeValidFileName(meeting.Title);
-        var time = meeting.StartTime?.LocalDateTime ?? meeting.Date;
-        var dateFormatted = time.ToString("yyyy-MM-dd_HH-mm");
-        return $"{safeTitle}_{dateFormatted}";
+        if (string.IsNullOrWhiteSpace(meeting.StorageFileBaseName))
+        {
+            var safeTitle = MakeValidFileName(meeting.Title);
+            var time = meeting.StartTime?.LocalDateTime ?? meeting.Date;
+            var dateFormatted = time.ToString("yyyy-MM-dd_HH-mm");
+            meeting.StorageFileBaseName = $"{safeTitle}_{dateFormatted}";
+        }
+
+        return meeting.StorageFileBaseName;
     }
 
     public string GetAudioFilePath(Meeting meeting) => GetAudioFilePath(meeting, null);
@@ -127,6 +145,108 @@ public class LocalFileMeetingRepository : IMeetingRepository
                     await writer.FlushAsync(cancellationToken);
                 }
 
+                File.Move(tempPath, path, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when ((ex is IOException || ex is UnauthorizedAccessException) && attempt < 3 && !cancellationToken.IsCancellationRequested)
+            {
+                await Task.Delay(50 * (attempt + 1), cancellationToken);
+            }
+            finally
+            {
+                try
+                {
+                    if (File.Exists(tempPath)) File.Delete(tempPath);
+                }
+                catch { }
+            }
+        }
+    }
+
+    /// <summary>El archivo Markdown de un acta y sus copias en Word y PDF.</summary>
+    private static IEnumerable<string> ActaFilePaths(string markdownPath)
+    {
+        yield return markdownPath;
+        yield return Path.ChangeExtension(markdownPath, ActaDocumentExporter.WordExtension);
+        yield return Path.ChangeExtension(markdownPath, ActaDocumentExporter.PdfExtension);
+    }
+
+    /// <summary>
+    /// Guarda un acta en tres formatos, uno junto a otro: Markdown, Word (.docx) y PDF, con el mismo nombre.
+    /// Si el Markdown no ha cambiado y las copias ya existen no se vuelve a generar nada; las reuniones
+    /// guardadas con versiones anteriores reciben su Word y su PDF la próxima vez que se guardan.
+    /// Un fallo al generar Word o PDF (p. ej. el archivo está abierto en Word) no impide guardar la reunión.
+    /// </summary>
+    private async Task WriteActaFilesAsync(string markdownPath, string markdown, string? title, CancellationToken cancellationToken)
+    {
+        var docxPath = Path.ChangeExtension(markdownPath, ActaDocumentExporter.WordExtension);
+        var pdfPath = Path.ChangeExtension(markdownPath, ActaDocumentExporter.PdfExtension);
+
+        var markdownUnchanged = false;
+        if (File.Exists(markdownPath))
+        {
+            try
+            {
+                markdownUnchanged = string.Equals(await SafeReadAllTextAsync(markdownPath, cancellationToken), markdown, StringComparison.Ordinal);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                markdownUnchanged = false;
+            }
+        }
+
+        if (!markdownUnchanged)
+        {
+            await SafeWriteAllTextAsync(markdownPath, markdown, cancellationToken);
+        }
+
+        if (string.IsNullOrWhiteSpace(markdown))
+        {
+            return;
+        }
+
+        if (!markdownUnchanged || !File.Exists(docxPath))
+        {
+            await TryWriteDerivedDocumentAsync(docxPath, () => ActaDocumentExporter.ToDocx(markdown, title), "Word", cancellationToken);
+        }
+
+        if (!markdownUnchanged || !File.Exists(pdfPath))
+        {
+            await TryWriteDerivedDocumentAsync(pdfPath, () => ActaDocumentExporter.ToPdf(markdown, title), "PDF", cancellationToken);
+        }
+    }
+
+    private async Task TryWriteDerivedDocumentAsync(string path, Func<byte[]> render, string formatName, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var bytes = await Task.Run(render, cancellationToken);
+            await SafeWriteAllBytesAsync(path, bytes, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "No se pudo generar el acta en formato {Format} en {Path}", formatName, path);
+        }
+    }
+
+    private static async Task SafeWriteAllBytesAsync(string path, byte[] content, CancellationToken cancellationToken)
+    {
+        var dir = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        var tempPath = Path.Combine(dir ?? string.Empty, $"{Path.GetFileName(path)}.{Guid.NewGuid():N}.tmp");
+        for (int attempt = 0; attempt < 4; attempt++)
+        {
+            try
+            {
+                await File.WriteAllBytesAsync(tempPath, content, cancellationToken);
                 File.Move(tempPath, path, overwrite: true);
                 return;
             }
@@ -248,7 +368,7 @@ public class LocalFileMeetingRepository : IMeetingRepository
                     }
 
                     var verPath = Path.Combine(actasDir, ver.FileName);
-                    await SafeWriteAllTextAsync(verPath, ver.MarkdownContent ?? string.Empty, cancellationToken);
+                    await WriteActaFilesAsync(verPath, ver.MarkdownContent ?? string.Empty, meeting.Title, cancellationToken);
                 }
 
                 var indexObj = new MeetingActaIndex
@@ -277,14 +397,14 @@ public class LocalFileMeetingRepository : IMeetingRepository
                 // Guardar también archivo de acta principal en la raíz de la reunión para compatibilidad 100%
                 actaFileName = $"{baseName}_acta.md";
                 var actaPath = Path.Combine(dirPath, actaFileName);
-                await SafeWriteAllTextAsync(actaPath, meeting.ActaMarkdown ?? string.Empty, cancellationToken);
+                await WriteActaFilesAsync(actaPath, meeting.ActaMarkdown ?? string.Empty, meeting.Title, cancellationToken);
             }
             else if (!string.IsNullOrWhiteSpace(meeting.ActaMarkdown))
             {
                 // Fallback para acta directa legacy sin versiones en memoria todavía
                 actaFileName = $"{baseName}_acta.md";
                 var actaPath = Path.Combine(dirPath, actaFileName);
-                await SafeWriteAllTextAsync(actaPath, meeting.ActaMarkdown, cancellationToken);
+                await WriteActaFilesAsync(actaPath, meeting.ActaMarkdown, meeting.Title, cancellationToken);
 
                 // Crear e indexar versión automáticamente
                 await LoadActaVersionsAsync(meeting, dirPath, cancellationToken);
@@ -313,6 +433,8 @@ public class LocalFileMeetingRepository : IMeetingRepository
             if (actaFileName != null)
             {
                 paramsObj.GeneratedFiles["ActaMarkdown"] = actaFileName;
+                paramsObj.GeneratedFiles["ActaWord"] = Path.ChangeExtension(actaFileName, ActaDocumentExporter.WordExtension);
+                paramsObj.GeneratedFiles["ActaPdf"] = Path.ChangeExtension(actaFileName, ActaDocumentExporter.PdfExtension);
             }
 
             var paramsPath = Path.Combine(dirPath, $"{baseName}_params.json");
@@ -334,80 +456,157 @@ public class LocalFileMeetingRepository : IMeetingRepository
 
     public async Task<Meeting?> GetMeetingAsync(string id, CancellationToken cancellationToken = default)
     {
+        if (string.IsNullOrWhiteSpace(id) || !Directory.Exists(_baseDirectory))
+        {
+            return null;
+        }
+
+        // Ruta rápida: las carpetas terminan en _{id[..6]}, así que solo se leen las candidatas
+        // en lugar de deserializar todo el historial.
+        var shortId = id.Length >= 6 ? id[..6] : id;
+        LoadedMeeting? best = null;
+        foreach (var dir in Directory.GetDirectories(_baseDirectory))
+        {
+            var dirName = Path.GetFileName(dir);
+            if (dirName.StartsWith(".deleting_", StringComparison.OrdinalIgnoreCase) ||
+                !dirName.EndsWith($"_{shortId}", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var loaded = await LoadMeetingFromDirectoryAsync(dir, cancellationToken);
+            if (loaded != null && string.Equals(loaded.Meeting.Id, id, StringComparison.OrdinalIgnoreCase) &&
+                (best == null || loaded.LastWriteUtc > best.LastWriteUtc))
+            {
+                best = loaded;
+            }
+        }
+
+        if (best != null)
+        {
+            return best.Meeting;
+        }
+
+        // Carpeta renombrada a mano fuera de la aplicación: búsqueda completa
         var all = await GetAllMeetingsAsync(cancellationToken);
-        return all.FirstOrDefault(m => m.Id == id);
+        return all.FirstOrDefault(m => string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase));
     }
 
     public async Task<IReadOnlyList<Meeting>> GetAllMeetingsAsync(CancellationToken cancellationToken = default)
     {
-        var result = new List<Meeting>();
-
         if (!Directory.Exists(_baseDirectory))
         {
-            return result;
+            return new List<Meeting>();
         }
 
-        var directories = Directory.GetDirectories(_baseDirectory);
-        foreach (var dir in directories)
+        // Una misma reunión puede estar en dos carpetas si se renombró con una versión anterior
+        // (el nombre de la carpeta seguía al título). Se muestra una sola vez: la copia guardada más recientemente.
+        var byId = new Dictionary<string, LoadedMeeting>(StringComparer.OrdinalIgnoreCase);
+        foreach (var dir in Directory.GetDirectories(_baseDirectory))
         {
             if (Path.GetFileName(dir).StartsWith(".deleting_", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
-            // Buscar prioritariamente *_meeting.json, con fallback a meeting.json tradicional
-            string? jsonFile = Directory.GetFiles(dir, "*_meeting.json").FirstOrDefault();
-            if (jsonFile == null)
+            var loaded = await LoadMeetingFromDirectoryAsync(dir, cancellationToken);
+            if (loaded == null)
             {
-                var legacyPath = Path.Combine(dir, "meeting.json");
-                if (File.Exists(legacyPath))
+                continue;
+            }
+
+            if (byId.TryGetValue(loaded.Meeting.Id, out var existing))
+            {
+                _logger?.LogWarning(
+                    "La reunión {Id} aparece en dos carpetas ('{A}' y '{B}'). Se usa la guardada más recientemente.",
+                    loaded.Meeting.Id, existing.Meeting.StorageFolderName, loaded.Meeting.StorageFolderName);
+                if (loaded.LastWriteUtc <= existing.LastWriteUtc)
                 {
-                    jsonFile = legacyPath;
-                }
-                else
-                {
-                    jsonFile = Directory.GetFiles(dir, "*.json")
-                        .FirstOrDefault(f => !f.EndsWith("_params.json", StringComparison.OrdinalIgnoreCase) &&
-                                             !f.EndsWith("parameters.json", StringComparison.OrdinalIgnoreCase));
+                    continue;
                 }
             }
 
-            if (jsonFile != null && File.Exists(jsonFile))
+            byId[loaded.Meeting.Id] = loaded;
+        }
+
+        return byId.Values
+            .Select(l => l.Meeting)
+            .OrderByDescending(m => m.Date)
+            .ThenByDescending(m => m.StartTime)
+            .ToList();
+    }
+
+    private sealed record LoadedMeeting(Meeting Meeting, DateTime LastWriteUtc);
+
+    private async Task<LoadedMeeting?> LoadMeetingFromDirectoryAsync(string dir, CancellationToken cancellationToken)
+    {
+        // Buscar prioritariamente *_meeting.json, con fallback a meeting.json tradicional
+        string? jsonFile = Directory.GetFiles(dir, "*_meeting.json").FirstOrDefault();
+        if (jsonFile == null)
+        {
+            var legacyPath = Path.Combine(dir, "meeting.json");
+            if (File.Exists(legacyPath))
             {
-                try
-                {
-                    var json = await SafeReadAllTextAsync(jsonFile, cancellationToken);
-                    var meeting = JsonSerializer.Deserialize<Meeting>(json, JsonOptions);
-                    if (meeting != null)
-                    {
-                        meeting.SyncParticipantsFromTranscript();
-                        meeting.EnsureCompatibility();
-
-                        // Asegurar resolución de AudioFilePath relativo/local
-                        if (string.IsNullOrWhiteSpace(meeting.AudioFilePath) || !File.Exists(meeting.AudioFilePath))
-                        {
-                            var audio = Directory.GetFiles(dir, "*.*")
-                                .FirstOrDefault(f => SupportedAudioFormats.IsSupported(Path.GetExtension(f)));
-                            if (audio != null)
-                            {
-                                meeting.AudioFilePath = audio;
-                            }
-                        }
-
-                        // Cargar o migrar historial de actas versionadas
-                        await LoadActaVersionsAsync(meeting, dir, cancellationToken);
-
-                        result.Add(meeting);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    _logger?.LogWarning(ex, "No se pudo leer la reunión del archivo: {File}", jsonFile);
-                }
+                jsonFile = legacyPath;
+            }
+            else
+            {
+                jsonFile = Directory.GetFiles(dir, "*.json")
+                    .FirstOrDefault(f => !f.EndsWith("_params.json", StringComparison.OrdinalIgnoreCase) &&
+                                         !f.EndsWith("parameters.json", StringComparison.OrdinalIgnoreCase));
             }
         }
 
-        return result.OrderByDescending(m => m.Date).ThenByDescending(m => m.StartTime).ToList();
+        if (jsonFile == null || !File.Exists(jsonFile))
+        {
+            return null;
+        }
+
+        try
+        {
+            var json = await SafeReadAllTextAsync(jsonFile, cancellationToken);
+            var meeting = JsonSerializer.Deserialize<Meeting>(json, JsonOptions);
+            if (meeting == null)
+            {
+                return null;
+            }
+
+            meeting.SyncParticipantsFromTranscript();
+            meeting.EnsureCompatibility();
+
+            // La carpeta y el prefijo de archivos reales mandan sobre el título actual
+            meeting.StorageFolderName = Path.GetFileName(dir);
+            var jsonName = Path.GetFileName(jsonFile);
+            const string meetingJsonSuffix = "_meeting.json";
+            meeting.StorageFileBaseName = jsonName.EndsWith(meetingJsonSuffix, StringComparison.OrdinalIgnoreCase)
+                ? jsonName[..^meetingJsonSuffix.Length]
+                : null;
+
+            // Asegurar resolución de AudioFilePath relativo/local
+            if (string.IsNullOrWhiteSpace(meeting.AudioFilePath) || !File.Exists(meeting.AudioFilePath))
+            {
+                var audio = Directory.GetFiles(dir, "*.*")
+                    .FirstOrDefault(f => SupportedAudioFormats.IsSupported(Path.GetExtension(f)));
+                if (audio != null)
+                {
+                    meeting.AudioFilePath = audio;
+                }
+            }
+
+            // Cargar o migrar historial de actas versionadas
+            await LoadActaVersionsAsync(meeting, dir, cancellationToken);
+
+            return new LoadedMeeting(meeting, File.GetLastWriteTimeUtc(jsonFile));
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "No se pudo leer la reunión del archivo: {File}", jsonFile);
+            return null;
+        }
     }
 
     /// <summary>
@@ -600,39 +799,44 @@ public class LocalFileMeetingRepository : IMeetingRepository
     /// </summary>
     public string? FindMeetingDirectory(string meetingId)
     {
-        if (string.IsNullOrWhiteSpace(meetingId) || !Directory.Exists(_baseDirectory)) return null;
+        // Si hay duplicados heredados (renombrado con versiones anteriores), la copia vigente es la guardada más recientemente
+        return FindMeetingDirectories(meetingId)
+            .OrderByDescending(GetMeetingJsonLastWriteUtc)
+            .FirstOrDefault();
+    }
 
-        var directories = Directory.GetDirectories(_baseDirectory);
+    /// <summary>
+    /// Todas las carpetas que contienen la reunión indicada. Normalmente es una sola; puede haber más si la
+    /// reunión se renombró con una versión anterior, que creaba una carpeta nueva por cada título.
+    /// </summary>
+    public IReadOnlyList<string> FindMeetingDirectories(string meetingId)
+    {
+        if (string.IsNullOrWhiteSpace(meetingId) || !Directory.Exists(_baseDirectory)) return Array.Empty<string>();
+
+        var directories = Directory.GetDirectories(_baseDirectory)
+            .Where(dir => !Path.GetFileName(dir).StartsWith(".deleting_", StringComparison.OrdinalIgnoreCase))
+            .ToList();
         var shortId = meetingId.Length >= 6 ? meetingId[..6] : meetingId;
 
-        // 1. Intento rápido: directorio que finaliza con _{shortId}
-        foreach (var dir in directories)
+        // 1. Intento rápido: directorios que finalizan con _{shortId}
+        var matches = directories
+            .Where(dir => Path.GetFileName(dir).EndsWith($"_{shortId}", StringComparison.OrdinalIgnoreCase) &&
+                          DirectoryMatchesMeetingId(dir, meetingId))
+            .ToList();
+        if (matches.Count > 0)
         {
-            var dirName = Path.GetFileName(dir);
-            if (dirName.StartsWith(".deleting_", StringComparison.OrdinalIgnoreCase)) continue;
-
-            if (dirName.EndsWith($"_{shortId}", StringComparison.OrdinalIgnoreCase))
-            {
-                if (DirectoryMatchesMeetingId(dir, meetingId))
-                {
-                    return dir;
-                }
-            }
+            return matches;
         }
 
-        // 2. Búsqueda exhaustiva en todos los subdirectorios si la carpeta fue renombrada
-        foreach (var dir in directories)
-        {
-            var dirName = Path.GetFileName(dir);
-            if (dirName.StartsWith(".deleting_", StringComparison.OrdinalIgnoreCase)) continue;
+        // 2. Búsqueda exhaustiva si la carpeta fue renombrada fuera de la aplicación
+        return directories.Where(dir => DirectoryMatchesMeetingId(dir, meetingId)).ToList();
+    }
 
-            if (DirectoryMatchesMeetingId(dir, meetingId))
-            {
-                return dir;
-            }
-        }
-
-        return null;
+    private static DateTime GetMeetingJsonLastWriteUtc(string dir)
+    {
+        var jsonFile = Directory.GetFiles(dir, "*_meeting.json").FirstOrDefault()
+                       ?? Path.Combine(dir, "meeting.json");
+        return File.Exists(jsonFile) ? File.GetLastWriteTimeUtc(jsonFile) : DateTime.MinValue;
     }
 
     private static bool DirectoryMatchesMeetingId(string dir, string meetingId)
@@ -692,15 +896,29 @@ public class LocalFileMeetingRepository : IMeetingRepository
             throw new ArgumentException("El identificador de la reunión no puede estar vacío.", nameof(meetingId));
         }
 
-        var dirPath = FindMeetingDirectory(meetingId);
-        if (dirPath == null || !Directory.Exists(dirPath))
+        // Se borran todas las copias: con duplicados heredados, la copia vigente puede apuntar al audio de la otra
+        var dirPaths = FindMeetingDirectories(meetingId).Where(Directory.Exists).ToList();
+        if (dirPaths.Count == 0)
         {
             _logger?.LogWarning("No se encontró el directorio de la reunión con ID {MeetingId} para eliminar.", meetingId);
             return false;
         }
 
-        ValidateSafeMeetingDirectory(dirPath);
+        foreach (var dir in dirPaths)
+        {
+            ValidateSafeMeetingDirectory(dir);
+        }
 
+        foreach (var dir in dirPaths)
+        {
+            await DeleteMeetingDirectoryAsync(meetingId, dir, cancellationToken);
+        }
+
+        return true;
+    }
+
+    private async Task DeleteMeetingDirectoryAsync(string meetingId, string dirPath, CancellationToken cancellationToken)
+    {
         var dirLock = GetLockForDir(dirPath);
         await dirLock.WaitAsync(cancellationToken);
 
@@ -717,7 +935,6 @@ public class LocalFileMeetingRepository : IMeetingRepository
 
             _dirLocks.TryRemove(dirPath, out _);
             _logger?.LogInformation("Reunión {MeetingId} y directorio {Path} eliminados correctamente.", meetingId, dirPath);
-            return true;
         }
         catch (Exception ex)
         {
@@ -794,15 +1011,16 @@ public class LocalFileMeetingRepository : IMeetingRepository
             {
                 var cleanFileName = Path.GetFileName(versionToDelete.FileName);
                 var verFilePath = Path.Combine(actasDir, cleanFileName);
-                if (File.Exists(verFilePath))
+                foreach (var path in ActaFilePaths(verFilePath))
                 {
+                    if (!File.Exists(path)) continue;
                     try
                     {
-                        File.Delete(verFilePath);
+                        File.Delete(path);
                     }
                     catch (Exception ex)
                     {
-                        _logger?.LogWarning(ex, "No se pudo eliminar el archivo de versión {Path}", verFilePath);
+                        _logger?.LogWarning(ex, "No se pudo eliminar el archivo de versión {Path}", path);
                     }
                 }
             }
@@ -819,8 +1037,8 @@ public class LocalFileMeetingRepository : IMeetingRepository
                 meeting.SelectedActaVersionId = activeVersion.Id;
                 meeting.ActaMarkdown = activeVersion.MarkdownContent;
 
-                // Actualizar archivo de acta en la raíz
-                await SafeWriteAllTextAsync(rootActaFile, meeting.ActaMarkdown ?? string.Empty, cancellationToken);
+                // Actualizar archivo de acta en la raíz (Markdown, Word y PDF)
+                await WriteActaFilesAsync(rootActaFile, meeting.ActaMarkdown ?? string.Empty, meeting.Title, cancellationToken);
 
                 // Actualizar index.json
                 var indexObj = new MeetingActaIndex
@@ -851,9 +1069,12 @@ public class LocalFileMeetingRepository : IMeetingRepository
                 meeting.SelectedActaVersionId = null;
                 meeting.ActaMarkdown = null;
 
-                if (File.Exists(rootActaFile))
+                foreach (var path in ActaFilePaths(rootActaFile))
                 {
-                    try { File.Delete(rootActaFile); } catch { }
+                    if (File.Exists(path))
+                    {
+                        try { File.Delete(path); } catch { }
+                    }
                 }
 
                 // Guardar index.json vacío

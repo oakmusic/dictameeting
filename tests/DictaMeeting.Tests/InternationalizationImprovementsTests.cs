@@ -341,10 +341,14 @@ public class InternationalizationImprovementsTests : IDisposable
     public void Test13_Settings_System_EnglishLanguageButton_ShowsGBUS()
     {
         // 13. Settings -> System muestra "GB / US" para English
-        var xamlPath = Path.Combine(_solutionDir, "src", "DictaMeeting.App", "MainWindow.xaml");
-        Assert.True(File.Exists(xamlPath), "MainWindow.xaml no encontrado.");
+        var appDir = Path.Combine(_solutionDir, "src", "DictaMeeting.App");
+        var xamlFiles = Directory.GetFiles(appDir, "*.xaml", SearchOption.AllDirectories)
+            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")
+                     && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
+            .ToList();
+        Assert.NotEmpty(xamlFiles);
 
-        var content = File.ReadAllText(xamlPath);
+        var content = string.Join("\n", xamlFiles.Select(File.ReadAllText));
 
         // El texto del botón de idioma inglés debe contener explícitamente "GB / US"
         Assert.Contains("GB / US", content);

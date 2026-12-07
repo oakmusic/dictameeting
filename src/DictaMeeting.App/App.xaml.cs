@@ -24,6 +24,12 @@ using DictaMeeting.Meetings.Exporters;
 using DictaMeeting.Meetings.Interfaces;
 using DictaMeeting.Meetings.Services;
 using DictaMeeting.Meetings.Vocabulary;
+using DictaMeeting.ScreenCapture.Capture;
+using DictaMeeting.ScreenCapture.Detection;
+using DictaMeeting.ScreenCapture.Interfaces;
+using DictaMeeting.ScreenCapture.Services;
+using DictaMeeting.ScreenCapture.Storage;
+using DictaMeeting.ScreenCapture.Windows;
 using DictaMeeting.Transcription.Interfaces;
 using DictaMeeting.Transcription.Services;
 using DictaMeeting.Transcription.Services.Punctuation;
@@ -40,7 +46,7 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
-        var version = typeof(App).Assembly.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "1.6.0";
+        var version = typeof(App).Assembly.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "2.0";
         LogBoot($"[App] Iniciando DictaMeeting v{version} (.NET {Environment.Version}, OS: {Environment.OSVersion}, 64-bit: {Environment.Is64BitProcess})");
 
         // Prevenir cierre prematuro de la aplicación durante la transición SplashWindow -> MainWindow
@@ -272,6 +278,7 @@ public partial class App : Application
         });
         services.AddSingleton<WhisperTranscriptionService>();
         services.AddSingleton<SherpaQwenTranscriptionService>();
+        services.AddSingleton<SherpaOfflineTranscriptionService>();
         services.AddSingleton<ITranscriptionService, CompositeTranscriptionService>();
         services.AddSingleton<ILiveTranscriptionPipeline, LiveTranscriptionPipeline>();
 
@@ -317,6 +324,14 @@ public partial class App : Application
         services.AddSingleton<ILiveSummaryOutputValidator, LiveSummaryOutputValidator>();
         services.AddSingleton<ILiveSummaryService, LocalLlamaCppSummaryService>();
         services.AddSingleton<ILiveSummaryCoordinator, LiveSummaryCoordinator>();
+
+        // Capturas periódicas de pantallazos de una ventana (Windows Graphics Capture)
+        services.AddSingleton<IWindowEnumerationService, Win32WindowEnumerationService>();
+        services.AddSingleton<IWindowCaptureService, WindowsGraphicsCaptureService>();
+        services.AddSingleton<IFrameChangeDetector, FrameChangeDetector>();
+        services.AddSingleton<IScreenshotStorageService, ScreenshotStorageService>();
+        services.AddSingleton<IScreenshotSessionService, ScreenshotSessionService>();
+        services.AddSingleton<ScreenCaptureViewModel>();
 
         // ViewModels y Vistas
         services.AddSingleton<MainViewModel>();

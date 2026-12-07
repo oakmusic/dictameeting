@@ -8,6 +8,12 @@ Este documento recopila las bibliotecas de código abierto, runtimes nativos y m
 
 ## 1. Bibliotecas y Runtimes .NET
 
+### Proyecciones WinRT del SDK de Windows (Microsoft.Windows.SDK.NET 10.0.19041 / C#/WinRT 2.2)
+- **Componentes**: `Microsoft.Windows.SDK.NET.dll`, `WinRT.Runtime.dll` (incluidos por el SDK de .NET al usar el TargetFramework `net9.0-windows10.0.19041.0`)
+- **Repositorio**: [microsoft/CsWinRT](https://github.com/microsoft/CsWinRT)
+- **Licencia**: MIT License
+- **Uso**: Acceso a Windows Graphics Capture e imágenes WinRT para las capturas de pantalla opcionales de una ventana.
+
 ### CommunityToolkit.Mvvm (v8.4.2)
 - **Repositorio**: [CommunityToolkit/dotnet](https://github.com/CommunityToolkit/dotnet)
 - **Licencia**: MIT License
@@ -59,6 +65,21 @@ Este documento recopila las bibliotecas de código abierto, runtimes nativos y m
 - **Licencia**: MIT License
 - **Uso**: Descompresión segura de archivos tar.bz2 y zip al descargar paquetes de modelos desde repositorios remotos.
 
+### Markdig (v0.22.0) / Markdig.Wpf (v0.5.0.1)
+- **Repositorio**: [xoofx/markdig](https://github.com/xoofx/markdig) / [Kryptos-FR/markdig.wpf](https://github.com/Kryptos-FR/markdig.wpf)
+- **Licencia**: BSD 2-Clause License (Markdig) / MIT License (Markdig.Wpf)
+- **Uso**: Análisis del Markdown de las actas para mostrarlas en pantalla y para convertirlas a Word y PDF.
+
+### DocumentFormat.OpenXml (v3.5.1)
+- **Repositorio**: [dotnet/Open-XML-SDK](https://github.com/dotnet/Open-XML-SDK)
+- **Licencia**: MIT License
+- **Uso**: Generación del acta en formato Word (.docx) con estilos, listas, tablas y enlaces.
+
+### PDFsharp / MigraDoc (v6.2.4)
+- **Repositorio**: [empira/PDFsharp](https://github.com/empira/PDFsharp)
+- **Licencia**: MIT License (la línea 6.2.x; las versiones 6.5 y posteriores se publican con AGPL-3.0 y no se usan)
+- **Uso**: Generación del acta en formato PDF con las fuentes instaladas en Windows.
+
 ---
 
 ## 2. Modelos de Inteligencia Artificial
@@ -101,3 +122,4 @@ Este documento recopila las bibliotecas de código abierto, runtimes nativos y m
 - **Windows CoreAudio / WASAPI**: Acceso al hardware de audio mediante interfaces nativas COM de Windows (`MMDevApi.dll`, `AudioSes.dll`).
 - **Windows DPAPI (Data Protection API)**: Cifrado y descifrado de secretos a nivel de usuario respaldado por la clave criptográfica del perfil de usuario de Windows (`Crypt32.dll`).
 - **Windows Media Foundation**: Codificación de audio en formatos estándar del sistema (`mfplat.dll`).
+- **Windows Graphics Capture / Direct3D 11**: Captura de una única ventana elegida por el usuario (`Windows.Graphics.Capture`, `d3d11.dll`) y codificación JPEG mediante Windows Imaging Component.

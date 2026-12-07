@@ -7,6 +7,7 @@
     <ProjectReference Include="..\DictaMeeting.Diarization\DictaMeeting.Diarization.csproj" />
     <ProjectReference Include="..\DictaMeeting.AI\DictaMeeting.AI.csproj" />
     <ProjectReference Include="..\DictaMeeting.Infrastructure\DictaMeeting.Infrastructure.csproj" />
+    <ProjectReference Include="..\DictaMeeting.ScreenCapture\DictaMeeting.ScreenCapture.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -19,7 +20,9 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net9.0-windows</TargetFramework>
+    <!-- 10.0.19041 aporta las proyecciones WinRT de Windows.Graphics.Capture (capturas de ventana) -->
+    <TargetFramework>net9.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
@@ -27,10 +30,10 @@
     <Product>DictaMeeting</Product>
     <Title>DictaMeeting — Transcriptor Local de Reuniones</Title>
     <Description>Grabación, transcripción ASR local, diarización de interlocutores y actas ejecutivas con IA para Windows.</Description>
-    <Version>1.6.0</Version>
-    <AssemblyVersion>1.6.0.0</AssemblyVersion>
-    <FileVersion>1.6.0.0</FileVersion>
-    <InformationalVersion>1.6.0</InformationalVersion>
+    <Version>2.0</Version>
+    <AssemblyVersion>2.0.0.0</AssemblyVersion>
+    <FileVersion>2.0.0.0</FileVersion>
+    <InformationalVersion>2.0</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <NeutralLanguage>es</NeutralLanguage>
     <Authors>Aritz Villodas</Authors>
@@ -38,6 +41,11 @@
     <Copyright>© 2026 Aritz Villodas. Todos los derechos reservados.</Copyright>
     <ApplicationIcon>Resources\app.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- La proyección WinRT es grande y solo se usa una vez por minuto: compilarla con R2R inflaría la distribución sin beneficio -->
+    <PublishReadyToRunExclude Include="Microsoft.Windows.SDK.NET.dll" />
+  </ItemGroup>
 
   <ItemGroup>
     <Resource Include="Resources\app.ico" />

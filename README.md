@@ -13,6 +13,23 @@ Opcionalmente, permite generar actas ejecutivas estructuradas con Inteligencia A
 
 ---
 
+## 📸 Capturas de Pantalla
+
+<p align="center">
+  <img src="doc/screenshots/reunion-transcripcion.png" alt="Reunión completada: participantes, voces detectadas, transcripción sincronizada con el audio y resumen por tramos" width="100%">
+  <br><em>Reunión completada: voces identificadas, transcripción final sincronizada con el reproductor y resumen por tramos.</em>
+</p>
+
+| | |
+|:---:|:---:|
+| <img src="doc/screenshots/grabacion-en-vivo.png" alt="Grabación en curso con transcripción y resumen en vivo"><br>**Grabación en vivo** — transcripción y resumen local mientras se habla | <img src="doc/screenshots/preparar-reunion.png" alt="Preparación de una reunión nueva"><br>**Preparar la reunión** — fuentes de audio, idioma, modelos y asistentes |
+| <img src="doc/screenshots/reunion-acta.png" alt="Acta generada con IA"><br>**Acta con IA** — resumen, decisiones y tabla de acciones, en Markdown, Word y PDF | <img src="doc/screenshots/reunion-capturas.png" alt="Capturas de la ventana compartida"><br>**Capturas de pantalla** — una imagen por diapositiva, enlazada al momento de la reunión |
+| <img src="doc/screenshots/reuniones.png" alt="Historial de reuniones"><br>**Historial** — búsqueda por título, participante o texto | <img src="doc/screenshots/ajustes-transcripcion.png" alt="Ajustes de transcripción y modelos"><br>**Modelos locales** — elección de modelos en vivo y final, y gestión de descargas |
+
+<sub>Las capturas muestran una reunión ficticia generada para la demostración.</sub>
+
+---
+
 ## ✨ Características Principales
 
 - **Privacidad Total y Procesamiento Local**:
@@ -32,7 +49,7 @@ Opcionalmente, permite generar actas ejecutivas estructuradas con Inteligencia A
   - Reproductor de audio integrado que resalta la frase exacta que se está escuchando y permite saltar a cualquier punto de la grabación haciendo clic en la transcripción.
 - **Resumen Ejecutivo y Actas de Reunión**:
   - **Resumen Local Continuo**: Generación de tarjetas de resumen en vivo durante la reunión mediante modelos LLM locales (Qwen 2.5 vía LLamaSharp).
-  - **Generación de Actas con IA**: Generación de actas ejecutivas completas (resumen, decisiones, acciones y compromisos) mediante OpenRouter o servidores locales/propios compatibles con OpenAI.
+  - **Generación de Actas con IA**: Generación de actas ejecutivas completas (resumen, decisiones, acciones y compromisos) mediante OpenRouter o servidores locales/propios compatibles con OpenAI. Cada acta se guarda en **Markdown, Word (.docx) y PDF** con el mismo formato (títulos, negritas, listas, tablas…).
 - **Gestión Inteligente de Modelos**:
   - **Asistente de Primera Ejecución (*First-Run Wizard*)**: Descarga guiada de los modelos recomendados en el primer inicio.
   - **Ubicación Configurable de Modelos**: Permite almacenar los modelos neuronales en la ubicación predeterminada (`%LocalAppData%\DictaMeeting\models`) o en unidades externas/secundarias con herramienta de migración segura integrada.
@@ -41,12 +58,16 @@ Opcionalmente, permite generar actas ejecutivas estructuradas con Inteligencia A
 - **Historial Completo y Exportación**:
   - Búsqueda en tiempo real por fecha, título o texto hablado.
   - Exportación en un clic a **Markdown (.md)**, **Texto Plano (.txt)** y **JSON estructurado (.json)**.
+- **Capturas de Pantalla de la Ventana Compartida (opcional)**:
+  - Durante la grabación, revisa cada minuto (30 s, 60 s o 120 s) la ventana elegida —Teams, Zoom, Meet…— mediante *Windows Graphics Capture* y solo guarda una imagen cuando su contenido cambia de forma significativa: una captura por diapositiva, no cientos repetidas.
+  - Ignora los márgenes donde aparecen las cámaras de los participantes, se pausa si la ventana se minimiza y avisa si se cierra, sin afectar al audio.
+  - Desactivada por defecto. Las imágenes (JPEG, calidad 80 %) y su índice (`capturas/index.json`) se guardan solo en la carpeta local de la reunión.
 
 ---
 
 ## 🛠 Requisitos del Sistema
 
-- **Sistema Operativo**: Windows 10 (versión 1809 o superior) o Windows 11 (64 bits).
+- **Sistema Operativo**: Windows 10 (versión 1809 o superior) o Windows 11 (64 bits). Las capturas de pantalla de ventana requieren Windows 10 versión 1903 o superior; en versiones anteriores la función se desactiva y el resto de la aplicación funciona con normalidad.
 - **Procesador (CPU)**: CPU multinúcleo x64 (Intel Core i5/i7/i9 de 8ª gen o superior, o AMD Ryzen serie 3000 o superior). No se requiere GPU dedicada.
 - **Memoria RAM**: 8 GB mínimo (16 GB recomendado para modelos finales medianos y diarización).
 - **Almacenamiento**: ~1.5 GB de espacio libre para los modelos esenciales recomendados.
@@ -105,13 +126,14 @@ DictaMeeting/
 │   ├── DictaMeeting.Diarization/     # Segmentación acústica y diarización de interlocutores (PyAnnote)
 │   ├── DictaMeeting.AI/              # Clientes de IA (OpenRouter, OpenAI-compatible, LLamaSharp local)
 │   ├── DictaMeeting.Infrastructure/  # Persistencia en disco, exportadores y seguridad DPAPI
+│   ├── DictaMeeting.ScreenCapture/   # Capturas de ventana (Windows Graphics Capture), detección de cambios y almacenamiento
 │   ├── DictaMeeting.Launcher/        # Lanzador nativo Win32 para arranque sin consola
 │   └── DictaMeeting.App/             # Interfaz de usuario WPF (MVVM, temas, i18n y asistente de inicio)
 ├── tests/
 │   └── DictaMeeting.Tests/           # Suite completa de pruebas unitarias e integración
 ├── installer/                        # Script de empaquetado para Inno Setup
 ├── scripts/                          # Scripts de compilación y empaquetado de distribución
-├── THIRD-PARTY-NOTICES.md            # Avisos y licencias de dependencias y modelos de terceros
+├── doc/                              # Documentación: guías, arquitectura, modelos y avisos de terceros
 ├── LICENSE                           # Licencia MIT del proyecto
 └── README.md                         # Guía principal del proyecto
 ```
@@ -129,15 +151,14 @@ DictaMeeting/
 
 | Documento | Idioma Español 🇪🇸 | English Language 🇬🇧 | Descripción |
 |---|---|---|---|
-| **Manual de Usuario** | [USER_GUIDE.md](USER_GUIDE.md) | [USER_GUIDE.en.md](USER_GUIDE.en.md) | Guía paso a paso para usuarios finales (captura, loopback, diarización, actas y exportación). |
-| **Arquitectura del Sistema** | [ARCHITECTURE.md](ARCHITECTURE.md) | [ARCHITECTURE.en.md](ARCHITECTURE.en.md) | Principios de diseño, capas, pipeline dual y diagramas de arquitectura. |
-| **Referencia Técnica y Dev** | [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md) | [DEVELOPER_GUIDE.en.md](DEVELOPER_GUIDE.en.md) | Documentación para desarrolladores, contratos de interfaz, threading y canales asíncronos. |
-| **Catálogo de Modelos de IA** | [MODELS.md](MODELS.md) | [MODELS.en.md](MODELS.en.md) | Detalle técnico de Silero VAD, Qwen3-ASR, Whisper, PyAnnote y Qwen 2.5 local. |
-| **Solución de Problemas y FAQ** | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | [TROUBLESHOOTING.en.md](TROUBLESHOOTING.en.md) | Resolución de dudas frecuentes sobre micrófonos, loopback de Teams/Zoom y rendimiento. |
-| **Guía de Contribución** | [CONTRIBUTING.es.md](CONTRIBUTING.es.md) | [CONTRIBUTING.md](CONTRIBUTING.md) | Estándares de código MVVM, pull requests y flujo de trabajo para colaboradores. |
-| **Política de Seguridad** | [SECURITY.es.md](SECURITY.es.md) | [SECURITY.md](SECURITY.md) | Versiones soportadas, cifrado DPAPI y reporte responsable de vulnerabilidades. |
-| **Avisos de Terceros** | [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) | [THIRD-PARTY-NOTICES.en.md](THIRD-PARTY-NOTICES.en.md) | Licencias de dependencias .NET, runtimes nativos y modelos de IA. |
-| **Plan de Desarrollo** | [PLAN.md](PLAN.md) | [PLAN.en.md](PLAN.en.md) | Hoja de ruta técnica e historial detallado de las 10 fases de desarrollo. |
+| **Manual de Usuario** | [USER_GUIDE.md](doc/USER_GUIDE.md) | [USER_GUIDE.en.md](doc/USER_GUIDE.en.md) | Guía paso a paso para usuarios finales (captura, loopback, diarización, actas y exportación). |
+| **Arquitectura del Sistema** | [ARCHITECTURE.md](doc/ARCHITECTURE.md) | [ARCHITECTURE.en.md](doc/ARCHITECTURE.en.md) | Principios de diseño, capas, pipeline dual y diagramas de arquitectura. |
+| **Referencia Técnica y Dev** | [DEVELOPER_GUIDE.md](doc/DEVELOPER_GUIDE.md) | [DEVELOPER_GUIDE.en.md](doc/DEVELOPER_GUIDE.en.md) | Documentación para desarrolladores, contratos de interfaz, threading y canales asíncronos. |
+| **Catálogo de Modelos de IA** | [MODELS.md](doc/MODELS.md) | [MODELS.en.md](doc/MODELS.en.md) | Detalle técnico de Silero VAD, Qwen3-ASR, Whisper, PyAnnote y Qwen 2.5 local. |
+| **Solución de Problemas y FAQ** | [TROUBLESHOOTING.md](doc/TROUBLESHOOTING.md) | [TROUBLESHOOTING.en.md](doc/TROUBLESHOOTING.en.md) | Resolución de dudas frecuentes sobre micrófonos, loopback de Teams/Zoom y rendimiento. |
+| **Guía de Contribución** | [CONTRIBUTING.es.md](doc/CONTRIBUTING.es.md) | [CONTRIBUTING.md](doc/CONTRIBUTING.md) | Estándares de código MVVM, pull requests y flujo de trabajo para colaboradores. |
+| **Política de Seguridad** | [SECURITY.es.md](doc/SECURITY.es.md) | [SECURITY.md](doc/SECURITY.md) | Versiones soportadas, cifrado DPAPI y reporte responsable de vulnerabilidades. |
+| **Avisos de Terceros** | [THIRD-PARTY-NOTICES.md](doc/THIRD-PARTY-NOTICES.md) | [THIRD-PARTY-NOTICES.en.md](doc/THIRD-PARTY-NOTICES.en.md) | Licencias de dependencias .NET, runtimes nativos y modelos de IA. |
 
 ---
 
@@ -145,5 +166,5 @@ DictaMeeting/
 
 Este proyecto está publicado bajo la licencia **MIT License**. Consulta el archivo [LICENSE](LICENSE) para más detalles.
 
-Para información sobre bibliotecas de terceros y términos de los modelos neuronales, consulta [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) ([English](THIRD-PARTY-NOTICES.en.md)).
+Para información sobre bibliotecas de terceros y términos de los modelos neuronales, consulta [THIRD-PARTY-NOTICES.md](doc/THIRD-PARTY-NOTICES.md) ([English](doc/THIRD-PARTY-NOTICES.en.md)).
 

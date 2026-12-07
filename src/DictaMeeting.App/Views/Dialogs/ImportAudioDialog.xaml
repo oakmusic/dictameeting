@@ -1,0 +1,209 @@
+<UserControl x:Class="DictaMeeting.App.Views.ImportAudioDialog"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:vm="clr-namespace:DictaMeeting.App.ViewModels"
+             xmlns:behaviors="clr-namespace:DictaMeeting.App.Behaviors"
+             xmlns:controls="clr-namespace:DictaMeeting.App.Controls"
+             xmlns:enums="clr-namespace:DictaMeeting.Meetings.Enums;assembly=DictaMeeting.Meetings"
+             xmlns:loc="clr-namespace:DictaMeeting.App.Markup"
+             xmlns:md="clr-namespace:Markdig.Wpf;assembly=Markdig.Wpf"
+             mc:Ignorable="d">
+    <!-- ============================================================= -->
+    <!-- 7. MODAL OVERLAY: IMPORTAR ARCHIVO DE AUDIO                   -->
+    <!-- ============================================================= -->
+    <Grid Background="{DynamicResource ModalOverlayBrush}" Visibility="{Binding IsImportAudioModalOpen, Converter={StaticResource BoolToVisConverter}}">
+        <Border Width="620" HorizontalAlignment="Center" VerticalAlignment="Center" Background="{DynamicResource BgSecondaryBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="24">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="24" ShadowDepth="6" Direction="270" Opacity="0.25" Color="#000000" />
+            </Border.Effect>
+            <Grid>
+                <Grid.RowDefinitions>
+                    <!-- Header -->
+                    <RowDefinition Height="Auto" />
+                    <!-- Body / Drag & Drop -->
+                    <RowDefinition Height="*" />
+                    <!-- Footer -->
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Header -->
+                <Grid Grid.Row="0" Margin="0,0,0,16">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Path Data="{StaticResource GeoUpload}" Fill="{DynamicResource AccentPrimaryBrush}" Width="16" Height="16" Stretch="Uniform" Margin="0,0,10,0" VerticalAlignment="Center" />
+                        <TextBlock Text="{loc:Loc Import_Audio_Title}" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <Button Content="✕" HorizontalAlignment="Right" VerticalAlignment="Center" Command="{Binding CloseImportAudioModalCommand}" Style="{StaticResource GhostButton}" FontSize="16" Height="30" Padding="6,0" />
+                </Grid>
+
+                <!-- Body -->
+                <StackPanel Grid.Row="1">
+                    <TextBlock Text="{loc:Loc Import_Audio_Desc}"
+                               FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,16" />
+
+                    <!-- Drag & Drop Zone -->
+                    <Border x:Name="AudioDropBorder"
+                            Background="{DynamicResource BgInputBrush}"
+                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                            BorderThickness="2"
+                            CornerRadius="10"
+                            Padding="20,24"
+                            MinHeight="170"
+                            AllowDrop="True"
+                            DragOver="AudioDropZone_DragOver"
+                            DragLeave="AudioDropZone_DragLeave"
+                            Drop="AudioDropZone_Drop"
+                            MouseLeftButtonDown="AudioDropZone_MouseLeftButtonDown"
+                            Cursor="Hand">
+                        <Grid>
+                            <!-- Estado 1: Ningún archivo seleccionado -->
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"
+                                        Visibility="{Binding HasSelectedImportAudioFile, Converter={StaticResource InverseBoolToVisConverter}}">
+                                <Border Width="50" Height="50" CornerRadius="25" Background="{DynamicResource AccentLightBrush}" HorizontalAlignment="Center" Margin="0,0,0,12">
+                                    <Path Data="{StaticResource GeoUpload}" Fill="{DynamicResource AccentPrimaryBrush}" Width="20" Height="20" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <TextBlock Text="{loc:Loc Import_Audio_Drop}" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" Margin="0,0,0,4" />
+                                <TextBlock Text="{loc:Loc Import_Audio_OrBrowse}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" Margin="0,0,0,14" />
+                                <Button Content="{loc:Loc Common_Browse}"
+                                        Style="{StaticResource SecondaryButton}"
+                                        Command="{Binding BrowseAudioFileCommand}"
+                                        Height="32" Padding="16,0"
+                                        HorizontalAlignment="Center"
+                                        FontSize="12" />
+                            </StackPanel>
+
+                            <!-- Estado 2: Archivo seleccionado listo para importar -->
+                            <Grid Visibility="{Binding HasSelectedImportAudioFile, Converter={StaticResource BoolToVisConverter}}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Width="44" Height="44" CornerRadius="8" Background="{DynamicResource AccentLightBrush}" Margin="0,0,14,0" VerticalAlignment="Center">
+                                    <Path Data="{StaticResource GeoSpeaker}" Fill="{DynamicResource AccentPrimaryBrush}" Width="18" Height="18" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding SelectedImportAudioFileName}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
+                                        <TextBlock Text="{Binding SelectedImportAudioFileSizeText}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,10,0" />
+                                        <TextBlock Text="{Binding SelectedImportAudioDurationText}" FontSize="11.5" Foreground="{DynamicResource AccentPrimaryBrush}" FontWeight="Medium" Visibility="{Binding SelectedImportAudioDurationText, Converter={StaticResource StringToVisConverter}}" />
+                                    </StackPanel>
+                                </StackPanel>
+                                <Button Grid.Column="2" Content="{loc:Loc Import_Audio_Change}" Style="{StaticResource GhostButton}" Command="{Binding BrowseAudioFileCommand}" VerticalAlignment="Center" FontSize="12" Height="30" Padding="8,0" />
+                            </Grid>
+                        </Grid>
+                    </Border>
+
+                    <!-- Error Message if invalid format -->
+                    <Border Background="#FEE2E2" BorderBrush="{DynamicResource DangerBrush}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,10,0,0" Visibility="{Binding ImportAudioErrorMessage, Converter={StaticResource StringToVisConverter}}">
+                        <TextBlock Text="{Binding ImportAudioErrorMessage}" Foreground="{DynamicResource DangerBrush}" FontSize="12" TextWrapping="Wrap" />
+                    </Border>
+
+                    <!-- Sin modelo instalado: ofrecer la descarga (la reunión no se ha creado) -->
+                    <Button Content="{loc:Loc Import_OpenModelManager}" Style="{StaticResource SecondaryButton}" Command="{Binding OpenModelManagerCommand}"
+                            Height="30" Padding="14,0" Margin="0,8,0,0" HorizontalAlignment="Left" FontSize="12"
+                            Visibility="{Binding ImportNeedsModelDownload, Converter={StaticResource BoolToVisConverter}}" />
+
+                    <!-- Título, idioma y calidad (solo con un archivo elegido) -->
+                    <StackPanel Margin="0,14,0,0" Visibility="{Binding HasSelectedImportAudioFile, Converter={StaticResource BoolToVisConverter}}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="190" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="{loc:Loc Import_Title_Label}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding ImportTitle, UpdateSourceTrigger=PropertyChanged}" MaxLength="160" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="{loc:Loc Import_Language_Label}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                                <ComboBox ItemsSource="{Binding AvailableLanguages}" SelectedItem="{Binding ImportLanguage}" DisplayMemberPath="DisplayName" Height="32" />
+                            </StackPanel>
+                        </Grid>
+
+                        <TextBlock Text="{loc:Loc Import_Quality_Label}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,14,0,6" />
+                        <ComboBox Style="{StaticResource ModelPickerComboBox}" ItemsSource="{Binding ImportModelPicker.Options}" SelectedItem="{Binding ImportModelPicker.SelectedOption}"
+                                  AutomationProperties.Name="{loc:Loc Import_Quality_Label}" />
+                    </StackPanel>
+
+                    <!-- Supported Formats Badges -->
+                    <Border Background="{DynamicResource CardItemBgBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,14,0,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="{loc:Loc Import_Audio_Supported}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                            <WrapPanel Grid.Column="1" VerticalAlignment="Center">
+                                <Border Background="{DynamicResource BgSecondaryBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,2,6,2">
+                                    <TextBlock Text="MP3" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                </Border>
+                                <Border Background="{DynamicResource BgSecondaryBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,2,6,2">
+                                    <TextBlock Text="WAV" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                </Border>
+                                <Border Background="{DynamicResource BgSecondaryBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,2,6,2">
+                                    <TextBlock Text="M4A" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                </Border>
+                                <Border Background="{DynamicResource BgSecondaryBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,2,6,2">
+                                    <TextBlock Text="AAC" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                </Border>
+                                <Border Background="{DynamicResource BgSecondaryBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,2,6,2">
+                                    <TextBlock Text="WMA" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                </Border>
+                                <Border Background="{DynamicResource BgSecondaryBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,2,6,2">
+                                    <TextBlock Text="FLAC" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                </Border>
+                                <Border Background="{DynamicResource BgSecondaryBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,2,6,2">
+                                    <TextBlock Text="OGG" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                </Border>
+                                <Border Background="{DynamicResource BgSecondaryBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,2,0,2">
+                                    <TextBlock Text="MP4" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                </Border>
+                            </WrapPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- Tipo de Procesamiento: Solo transcripción vs Transcripción + Diarización -->
+                    <Border Background="{DynamicResource CardItemBgBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8" Padding="14,10" Margin="0,12,0,0">
+                        <StackPanel>
+                            <TextBlock Text="{loc:Loc Import_Audio_ProcessingType}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,8" />
+                            <StackPanel Orientation="Horizontal">
+                                <RadioButton Content="{loc:Loc Import_Audio_TranscriptionAndDiarization}"
+                                             GroupName="ImportProcessingGroup"
+                                             IsChecked="{Binding ImportWithDiarization}"
+                                             FontSize="12.5" FontWeight="SemiBold"
+                                             Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,20,0" />
+                                <RadioButton Content="{loc:Loc Import_Audio_TranscriptionOnly}"
+                                             GroupName="ImportProcessingGroup"
+                                             IsChecked="{Binding ImportTranscriptionOnly}"
+                                             FontSize="12.5" FontWeight="SemiBold"
+                                             Foreground="{DynamicResource TextPrimaryBrush}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Config preview note -->
+                    <TextBlock Text="{loc:Loc Import_Audio_Note}"
+                               FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="2,10,0,0" />
+                </StackPanel>
+
+                <!-- Footer -->
+                <Grid Grid.Row="2" Margin="0,18,0,0">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Content="{loc:Loc Common_Cancel}"
+                                Style="{StaticResource SecondaryButton}"
+                                Command="{Binding CloseImportAudioModalCommand}"
+                                Height="36" Padding="18,0" Margin="0,0,8,0" />
+                        <Button Content="{loc:Loc Import_Audio_Button}"
+                                Style="{StaticResource PrimaryButton}"
+                                Command="{Binding ConfirmImportAudioCommand}"
+                                IsEnabled="{Binding HasSelectedImportAudioFile}"
+                                Height="36" Padding="20,0" />
+                    </StackPanel>
+                </Grid>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

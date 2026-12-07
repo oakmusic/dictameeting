@@ -29,6 +29,7 @@ public class SpeakerFirstUtteranceNavigationTests
         public TimeSpan Duration { get; set; } = TimeSpan.FromMinutes(10);
         public double Volume { get; set; } = 1.0;
         public bool IsMuted { get; set; }
+        public double PlaybackRate { get; set; } = 1.0;
 
         public event EventHandler? PositionChanged;
         public event EventHandler? PlaybackStateChanged;

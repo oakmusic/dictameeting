@@ -8,13 +8,21 @@ public enum ModelSize
     Medium,
     LargeV3Turbo,
     Qwen3_06B,
-    Qwen3_17B
+    Qwen3_17B,
+    /// <summary>NVIDIA Parakeet TDT 0.6B v3 (25 idiomas europeos, transductor: no inventa texto en bucle).</summary>
+    ParakeetTdtV3,
+    /// <summary>Cohere Transcribe 03-2026 (2B, 14 idiomas, idioma fijado por el usuario).</summary>
+    CohereTranscribe
 }
 
 public enum ModelEngineType
 {
     Whisper,
-    Qwen3
+    Qwen3,
+    /// <summary>Transductor NeMo (Parakeet) ejecutado con sherpa-onnx.</summary>
+    Parakeet,
+    /// <summary>Cohere Transcribe ejecutado con sherpa-onnx.</summary>
+    Cohere
 }
 
 public class ModelFileDownloadInfo
@@ -40,6 +48,11 @@ public class TranscriptionModelInfo
     public IReadOnlyList<ModelFileDownloadInfo>? DownloadFiles { get; set; }
 
     public static bool IsQwenModel(ModelSize size) => size is ModelSize.Qwen3_06B or ModelSize.Qwen3_17B;
+
+    /// <summary>Modelos que ejecuta <c>SherpaOfflineTranscriptionService</c> (Parakeet y Cohere Transcribe).</summary>
+    public static bool IsSherpaOfflineModel(ModelSize size) => size is ModelSize.ParakeetTdtV3 or ModelSize.CohereTranscribe;
+
+    public static bool IsWhisperModel(ModelSize size) => !IsQwenModel(size) && !IsSherpaOfflineModel(size);
 }
 
 public class HardwareCapabilities

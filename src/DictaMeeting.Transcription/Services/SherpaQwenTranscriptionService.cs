@@ -210,6 +210,40 @@ public class SherpaQwenTranscriptionService : ITranscriptionService
 
 
 
+    /// <summary>
+    /// Nombre de idioma que entiende Qwen3-ASR para forzar la transcripción («language Spanish&lt;asr_text&gt;»).
+    /// En modo automático no se fuerza nada: el modelo detecta el idioma de cada fragmento.
+    /// </summary>
+    public static string? GetQwenLanguageHint(LanguageMode language) => language switch
+    {
+        LanguageMode.Spanish => "Spanish",
+        LanguageMode.English => "English",
+        _ => null
+    };
+
+    /// <summary>
+    /// Fuerza el idioma del fragmento. Sin esto, Qwen3-ASR detecta el idioma en cada fragmento y, con audio
+    /// poco claro (toses, ruido, voces solapadas), a veces lo «detecta» como chino, japonés o portugués y
+    /// escribe en ese idioma.
+    /// </summary>
+    private void ApplyLanguageHint(OfflineStream stream, LanguageMode language)
+    {
+        var hint = GetQwenLanguageHint(language);
+        if (hint == null || stream.Handle == IntPtr.Zero)
+        {
+            return;
+        }
+
+        try
+        {
+            stream.SetOption("language", hint);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogDebug(ex, "No se pudo fijar el idioma {Language} en el fragmento de Qwen3-ASR.", hint);
+        }
+    }
+
     private OfflineRecognizer CreateRecognizer(string modelPath, LanguageMode language, bool includeHotwords = true)
 
     {
@@ -284,20 +318,6 @@ public class SherpaQwenTranscriptionService : ITranscriptionService
 
         {
 
-            string defaultHotwords = language switch
-
-            {
-
-                LanguageMode.Spanish => "reunión, acta, acuerdo, proyecto",
-
-                LanguageMode.English => "meeting, action item, project",
-
-                _ => string.Empty
-
-            };
-
-
-
             // Acotamos hotwords a un máximo prudente (ej. 15 términos prioritarios de usuario) para no saturar
 
             // el scaffold de prompt de sherpa-onnx (límite de 48 tokens) ni restar espacio al KV-cache de 512 tokens.
@@ -306,11 +326,10 @@ public class SherpaQwenTranscriptionService : ITranscriptionService
 
             string userHotwords = _vocabularyService?.FormatSherpaHotwords(15) ?? string.Empty;
 
-            hotwords = string.IsNullOrWhiteSpace(userHotwords)
-
-                ? defaultHotwords
-
-                : (string.IsNullOrWhiteSpace(defaultHotwords) ? userHotwords : $"{userHotwords}, {defaultHotwords}");
+            // Solo el vocabulario del usuario: Qwen3-ASR copia las hotwords en la transcripción cuando el
+            // fragmento es un ruido o una tos (las genéricas «reunión, acta, acuerdo, proyecto» aparecían
+            // como si alguien las hubiera dicho).
+            hotwords = userHotwords;
 
         }
 
@@ -643,11 +662,14 @@ public class SherpaQwenTranscriptionService : ITranscriptionService
 
 
 
-                            if ((region.Duration.TotalMilliseconds < 350 && region.AverageProbability < 0.40f) || regionRms < 0.003f)
+                            if (!SpeechRegionQualityFilter.ShouldTranscribe(
+                                region,
+                                regionRms,
+                                TimeSpan.FromMilliseconds(50)))
 
                             {
 
-                                _logger?.LogDebug("Región VAD descartada por bajo nivel acústico/probabilidad ({Start}-{End}, Duración: {Dur:F0}ms, Prob: {Prob:F2}, RMS: {Rms:F4}).",
+                                _logger?.LogDebug("Región VAD descartada por probabilidad/duración/nivel acústico ({Start}-{End}, Duración: {Dur:F0}ms, Prob: {Prob:F2}, RMS: {Rms:F4}).",
 
                                     region.StartTime, region.EndTime, region.Duration.TotalMilliseconds, region.AverageProbability, regionRms);
 
@@ -658,6 +680,7 @@ public class SherpaQwenTranscriptionService : ITranscriptionService
 
 
                             using var stream = recognizer.CreateStream();
+                            ApplyLanguageHint(stream, language);
 
                             if (stream.Handle != IntPtr.Zero)
 
@@ -687,7 +710,7 @@ public class SherpaQwenTranscriptionService : ITranscriptionService
 
                                 {
 
-                                    text = stream.Result?.Text?.Trim();
+                                    text = Qwen3AsrOutputParser.Parse(stream.Result?.Text);
 
                                 }
 
@@ -722,6 +745,7 @@ public class SherpaQwenTranscriptionService : ITranscriptionService
 
 
                                         using var retryStream = recognizerNoHotwords.CreateStream();
+                                        ApplyLanguageHint(retryStream, language);
 
                                         if (retryStream.Handle != IntPtr.Zero)
 
@@ -751,7 +775,7 @@ public class SherpaQwenTranscriptionService : ITranscriptionService
 
                                             {
 
-                                                retryText = retryStream.Result?.Text?.Trim();
+                                                retryText = Qwen3AsrOutputParser.Parse(retryStream.Result?.Text);
 
                                             }
 
@@ -799,11 +823,9 @@ public class SherpaQwenTranscriptionService : ITranscriptionService
 
                                                 {
 
-                                                    _logger?.LogWarning("Fragmento en {Start} a {End} no recuperable. Marcado para revisión.",
-
+                                                    _logger?.LogWarning("Fragmento anómalo en {Start} a {End} descartado tras el reintento.",
                                                         region.StartTime, region.EndTime);
-
-                                                    text = "[Ininteligible / pendiente de revisión]";
+                                                    text = null;
 
                                                 }
 
@@ -819,19 +841,12 @@ public class SherpaQwenTranscriptionService : ITranscriptionService
 
                                     {
 
-                                        float confidence = text == "[Ininteligible / pendiente de revisión]" ? 0.0f : region.AverageProbability;
-
                                         segments.Add(new TranscriptSegment
-
                                         {
-
                                             StartTime = region.StartTime,
-
                                             EndTime = region.EndTime,
-
                                             Text = text,
-
-                                            Confidence = confidence,
+                                            Confidence = region.AverageProbability,
 
                                             IsFinal = true
 
@@ -940,6 +955,7 @@ public class SherpaQwenTranscriptionService : ITranscriptionService
                             {
 
                                 using var stream = recognizer.CreateStream();
+                                ApplyLanguageHint(stream, language);
 
                                 if (stream.Handle != IntPtr.Zero)
 
@@ -969,7 +985,7 @@ public class SherpaQwenTranscriptionService : ITranscriptionService
 
                                     {
 
-                                        text = stream.Result?.Text?.Trim();
+                                        text = Qwen3AsrOutputParser.Parse(stream.Result?.Text);
 
                                     }
 
@@ -1172,6 +1188,7 @@ public class SherpaQwenTranscriptionService : ITranscriptionService
 
 
                 using var stream = _recognizer.CreateStream();
+                ApplyLanguageHint(stream, _currentLanguage);
 
                 if (stream.Handle == IntPtr.Zero) return null;
 
@@ -1187,7 +1204,7 @@ public class SherpaQwenTranscriptionService : ITranscriptionService
 
                 {
 
-                    detectedText = stream.Result?.Text?.Trim();
+                    detectedText = Qwen3AsrOutputParser.Parse(stream.Result?.Text);
 
                 }
 

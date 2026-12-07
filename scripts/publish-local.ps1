@@ -22,9 +22,12 @@ Write-Host "  DictaMeeting - Compilando entorno de pruebas 'publish/'" -Foregrou
 Write-Host "  Runtime: $Runtime | Configuracion: $Configuration" -ForegroundColor DarkGray
 Write-Host "=================================================================" -ForegroundColor Cyan
 
-# 1. Detener procesos previos
-Get-Process -Name "DictaMeeting" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-Start-Sleep -Milliseconds 200
+# 1. Evitar sobrescribir archivos que use una instancia abierta de esta publicación
+$RunningApps = Get-CimInstance Win32_Process -Filter "Name = 'DictaMeeting.exe'" |
+    Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($PublishDir, [StringComparison]::OrdinalIgnoreCase) }
+if ($RunningApps) {
+    throw "Cierre manualmente DictaMeeting desde '$PublishDir' antes de reconstruir."
+}
 
 # 2. Preparar directorios
 if (-not (Test-Path $PublishDir)) {
@@ -69,11 +72,11 @@ $LicenseFile = Join-Path $RootDir "LICENSE"
 if (Test-Path $LicenseFile) {
     Copy-Item $LicenseFile -Destination $DataDir -Force
 }
-$NoticesFile = Join-Path $RootDir "THIRD-PARTY-NOTICES.md"
+$NoticesFile = Join-Path $RootDir "doc\THIRD-PARTY-NOTICES.md"
 if (Test-Path $NoticesFile) {
     Copy-Item $NoticesFile -Destination $DataDir -Force
 }
-$NoticesEnFile = Join-Path $RootDir "THIRD-PARTY-NOTICES.en.md"
+$NoticesEnFile = Join-Path $RootDir "doc\THIRD-PARTY-NOTICES.en.md"
 if (Test-Path $NoticesEnFile) {
     Copy-Item $NoticesEnFile -Destination $DataDir -Force
 }

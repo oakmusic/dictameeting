@@ -48,15 +48,6 @@ public class ManualModelManagementTests : IDisposable
         _networkTracker.Dispose();
     }
 
-    private static void CreateValidQwenDirectory(string dir)
-    {
-        Directory.CreateDirectory(dir);
-        File.WriteAllBytes(Path.Combine(dir, "conv_frontend.onnx"), new byte[500]);
-        File.WriteAllBytes(Path.Combine(dir, "encoder.int8.onnx"), new byte[500]);
-        File.WriteAllBytes(Path.Combine(dir, "decoder.int8.onnx"), new byte[500]);
-        File.WriteAllBytes(Path.Combine(dir, "tokens.txt"), new byte[50]);
-    }
-
     private static void CreateValidDiarizationDirectory(string dir)
     {
         Directory.CreateDirectory(dir);
@@ -123,7 +114,7 @@ public class ManualModelManagementTests : IDisposable
     {
         var modelsDir = Path.Combine(_testBaseDir, "preinstalled_qwen");
         var qwenDir = Path.Combine(modelsDir, "sherpa-onnx-qwen3-asr-0.6B");
-        CreateValidQwenDirectory(qwenDir);
+        QwenModelTestFiles.CreateValidQwen06Directory(qwenDir);
 
         var modelManager = new ModelManager(modelsFolder: modelsDir, httpClient: _trackedHttpClient);
 
@@ -145,7 +136,7 @@ public class ManualModelManagementTests : IDisposable
         var modelsDir = Path.Combine(_testBaseDir, "multi_models");
 
         // 1. Qwen 0.6B
-        CreateValidQwenDirectory(Path.Combine(modelsDir, "sherpa-onnx-qwen3-asr-0.6B"));
+        QwenModelTestFiles.CreateValidQwen06Directory(Path.Combine(modelsDir, "sherpa-onnx-qwen3-asr-0.6B"));
 
         // 2. Silero VAD
         CreateValidVadFile(Path.Combine(modelsDir, "silero"));
@@ -276,7 +267,7 @@ public class ManualModelManagementTests : IDisposable
     {
         var modelsDir = Path.Combine(_testBaseDir, "alt_asr");
         var qwen06 = Path.Combine(modelsDir, "sherpa-onnx-qwen3-asr-0.6B");
-        CreateValidQwenDirectory(qwen06);
+        QwenModelTestFiles.CreateValidQwen06Directory(qwen06);
 
         var modelManager = new ModelManager(modelsFolder: modelsDir, httpClient: _trackedHttpClient);
 

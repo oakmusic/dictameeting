@@ -34,12 +34,12 @@ This guide gathers common questions and step-by-step solutions for technical iss
 
 ### CPU usage is high during meetings
 1. **Use the Lightweight Live Model**:
-   - Open *Settings > Models* and ensure **Qwen3-ASR 0.6B INT8** is selected.
+   - In *Settings › Transcription › Live model* (or when preparing the meeting) choose **Parakeet TDT v3**, **Qwen3-ASR 0.6B** or **Whisper Base**.
    - The `1.7B` model provides enhanced technical accuracy but requires a higher-end multi-core CPU.
 2. **Throttle or Pause Local Summarization**:
    - On quad-core or entry-level CPUs, the embedded local LLM (`llama.cpp`) may compete for clock cycles. You can pause live summaries or increase the interval in Settings.
 3. **Offline Post-Processing Model**:
-   - For post-meeting processing, select **Whisper Small** or **Whisper Base** instead of *Medium* or *Large-v3 Turbo*.
+   - For post-meeting processing, choose **Fast (Qwen3 0.6B)**, **Whisper Small** or **Whisper Base** as *Final model* instead of *Medium* or *Large-v3 Turbo*.
 
 ---
 

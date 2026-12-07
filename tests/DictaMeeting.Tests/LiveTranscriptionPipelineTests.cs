@@ -242,6 +242,33 @@ public class LiveTranscriptionPipelineTests
 
     }
 
+    [Fact]
+    public async Task LivePipeline_DisposeFromBlockedSynchronizationContext_DoesNotDeadlock()
+    {
+        using var mockTranscriber = new MockTranscriptionService();
+        using var mockVad = new MockVoiceActivityDetector();
+        var pipeline = new LiveTranscriptionPipeline(mockTranscriber, vad: mockVad);
+        await pipeline.StartAsync();
+        // Como en la app: el bucle consumidor ya está esperando audio cuando se cierra
+        await Task.Delay(200);
+
+        // Simula el hilo de UI bloqueado en Dispose(): el contexto nunca ejecuta lo que se le envía
+        var disposeTask = Task.Run(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(new NeverRunningSynchronizationContext());
+            pipeline.Dispose();
+        });
+
+        var finished = await Task.WhenAny(disposeTask, Task.Delay(TimeSpan.FromSeconds(5)));
+        Assert.Same(disposeTask, finished);
+    }
+
+    private sealed class NeverRunningSynchronizationContext : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback d, object? state) { }
+        public override void Send(SendOrPostCallback d, object? state) { }
+    }
+
     private static byte[] GenerateSinePcm(int durationMs, int frequency, short amplitude)
     {
         int sampleRate = 16000;

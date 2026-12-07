@@ -11,6 +11,23 @@ namespace DictaMeeting.Tests;
 
 public class Qwen3AsrTests
 {
+    [Theory]
+    [InlineData("**language Spanish<asr_text>Hola, ¿qué tal?", "Hola, ¿qué tal?")]
+    [InlineData("language English<asr_text>Good morning.<|endoftext|>", "Good morning.")]
+    [InlineData("<asr_text>sí<|im_end|>", "sí")]
+    public void QwenOutputParser_RemovesStructuredMetadata(string rawOutput, string expectedText)
+    {
+        Assert.Equal(expectedText, Qwen3AsrOutputParser.Parse(rawOutput));
+    }
+
+    [Theory]
+    [InlineData("language Spanish should remain spoken text")]
+    [InlineData("He said <asr_text> literally")]
+    public void QwenOutputParser_PreservesUnstructuredSpokenText(string rawOutput)
+    {
+        Assert.Equal(rawOutput, Qwen3AsrOutputParser.Parse(rawOutput));
+    }
+
     [Fact]
     public void TestQwen3AsrConfigStructAssignment()
     {

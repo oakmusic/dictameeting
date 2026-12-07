@@ -22,6 +22,7 @@ Bienvenido al **Manual de Usuario de DictaMeeting**, la aplicación nativa para 
    - [Identificación de Hablantes y Renombrado en Caliente](#identificación-de-hablantes-y-renombrado-en-caliente)
    - [Tarjetas de Resumen en Vivo](#tarjetas-de-resumen-en-vivo)
    - [Silenciamiento Rápido (Mute)](#silenciamiento-rápido-mute)
+   - [Capturas de Pantalla de una Ventana](#capturas-de-pantalla-de-una-ventana)
 4. [Finalización y Procesamiento Post-Reunión](#4-finalización-y-procesamiento-post-reunión)
    - [Detener la Reunión](#detener-la-reunión)
    - [Procesamiento Definitivo de Alta Calidad](#procesamiento-definitivo-de-alta-calidad)
@@ -52,11 +53,11 @@ Bienvenido al **Manual de Usuario de DictaMeeting**, la aplicación nativa para 
 
 DictaMeeting se distribuye en dos modalidades para Windows x64:
 
-- **Instalador Oficial (`DictaMeeting-v1.6.0-Setup.exe`)**:
+- **Instalador Oficial (`DictaMeeting-v2.0-Setup.exe`)**:
   - No requiere permisos de administrador (se instala en la cuenta del usuario actual).
   - Crea accesos directos en el menú Inicio y en el Escritorio.
   - Proporciona un desinstalador limpio desde *Configuración > Aplicaciones* de Windows.
-- **Paquete Portable (`DictaMeeting-v1.6.0-win-x64-portable.zip`)**:
+- **Paquete Portable (`DictaMeeting-v2.0-win-x64-portable.zip`)**:
   - No requiere instalación.
   - Descomprime el archivo ZIP en cualquier carpeta o unidad externa y ejecuta `DictaMeeting.exe`.
 
@@ -144,6 +145,25 @@ Si tienes activado el resumen local (con el modelo Qwen 2.5 1.5B descargado):
 
 Haz clic en el icono del micrófono en la barra superior para silenciar rápidamente tu entrada local sin interrumpir la grabación del audio de los demás participantes.
 
+### Capturas de Pantalla de una Ventana
+
+Función opcional y **desactivada por defecto** para conservar el contenido compartido (diapositivas, documentos) junto a la grabación.
+
+1. Abre **Ajustes de grabación** (botón de controles deslizantes junto a *Iniciar*) y, en la tarjeta **Capturas de pantalla**, activa *Guardar capturas de una ventana durante la grabación*.
+2. Elige la ventana en **Ventana a capturar** (lista de ventanas abiertas con su icono; pulsa **Actualizar** si acabas de abrir la reunión). Puedes cambiarla o pulsar **Quitar** en cualquier momento, también durante la grabación.
+3. Ajusta, si quieres:
+   - **Frecuencia**: cada 30 s, cada minuto (recomendado) o cada 2 minutos.
+   - **Sensibilidad**: porcentaje de la zona comparada que debe cambiar para guardar una captura nueva (alta 2 %, media 4 %, baja 8 %).
+   - **Zona comparada**: márgenes que se ignoran (por defecto 5 % izquierda, 20 % derecha, 12 % arriba y abajo), donde suelen aparecer las cámaras de los participantes, la barra de controles o el reloj. La vista esquemática muestra la zona resultante.
+
+Cómo funciona:
+- Solo se captura la ventana elegida —nunca el escritorio completo—, aunque esté tapada por otras. El cursor no aparece en las imágenes.
+- La primera captura de cada grabación se guarda siempre; después, cada nueva imagen se compara con la **última guardada** y solo se guarda si el cambio supera la sensibilidad elegida. Así se obtiene, por ejemplo, una imagen por diapositiva.
+- Bajo el título de la reunión verás el estado: ventana capturada y número de capturas guardadas. Si la ventana se **minimiza**, las capturas se pausan y se reanudan solas al restaurarla; si se **cierra**, se indica y la grabación de audio continúa con normalidad. Si quedan **menos de 500 MB libres** en el disco, las capturas se pausan (el indicador lo muestra en naranja) para dejar el espacio al audio, y se reanudan solas al liberar espacio.
+- No se captura nada fuera del periodo de grabación. En Windows 10 el sistema puede mostrar un breve borde amarillo alrededor de la ventana en el momento de cada captura.
+
+> Igual que con el audio, avisa a los participantes de que se guardan capturas de pantalla.
+
 ---
 
 ## 4. Finalización y Procesamiento Post-Reunión
@@ -181,19 +201,22 @@ DictaMeeting puede transformar la transcripción completa en un **acta ejecutiva
 
 ### Configuración de Proveedor (OpenRouter o Servidor Propio)
 
-Ve a **Configuración > Inteligencia Artificial**:
+Ve a **Ajustes › Actas con IA** y elige el proveedor que quieres configurar:
 - **Opción A: OpenRouter AI**:
-  - Introduce tu API Key de OpenRouter (`sk-or-...`).
-  - Elige el modelo deseado: *Claude 3.5 Sonnet* (recomendado), *GPT-4o*, *Gemini 2.0 Flash*, *Llama 3.3 70B*, *DeepSeek V3* o especifica un identificador personalizado.
+  - Introduce tu API Key de OpenRouter (`sk-or-...`) y pulsa **Guardar clave**.
+  - En **Modelos**, añade los modelos que quieras usar escribiendo el identificador que aparece en la página de cada modelo en openrouter.ai (por ejemplo `anthropic/claude-sonnet-5.5` u `openai/gpt-6.2-sol`) y pulsa **Añadir** o Intro.
+  - Cada modelo de la lista se puede **Editar** o **Eliminar**.
   - La clave se cifra inmediatamente con **Windows DPAPI** (`ProtectedData.Protect`). Solo tu usuario de Windows puede leerla.
 - **Opción B: Servidor Local / Personalizado (Compatible con OpenAI)**:
-  - Activa la casilla de servidor personalizado.
   - Endpoint: ej. `http://localhost:11434/v1` (Ollama), `http://localhost:1234/v1` (LM Studio), o tu pasarela corporativa LiteLLM / vLLM.
-  - Introduce el nombre del modelo local (ej. `llama3.3`, `qwen2.5-72b`).
+  - En **Modelos**, añade uno o varios modelos con el nombre que ofrece tu servidor (ej. `qwen3.8-27b`, `llama-4`). También se pueden editar y eliminar.
+  - **Probar conexión** usa el modelo marcado en la lista (o el primero si no hay ninguno marcado).
 
 ### Niveles de Detalle y Secciones Opcionales
 
 Al pulsar **[ Generar Acta ]** en una reunión completada, puedes personalizar:
+- **Servidor**: OpenRouter o Servidor personalizado.
+- **Modelo**: uno de los modelos que has añadido en Ajustes para ese servidor. La aplicación recuerda el último modelo elegido en cada servidor.
 - **Idioma del Acta**: Español o English.
 - **Nivel de Detalle**:
   - *Breve*: Puntos clave y decisiones en 1 página.
@@ -211,7 +234,9 @@ Al pulsar **[ Generar Acta ]** en una reunión completada, puedes personalizar:
 El acta se presenta en un visor con soporte de edición directa. Puedes:
 - Editar el texto directamente para añadir notas o correcciones.
 - Copiar todo el contenido al portapapeles con el botón **[ Copiar ]**.
-- El acta se guarda automáticamente en `acta.md` dentro de la carpeta de la reunión.
+- El acta se guarda automáticamente en tres formatos dentro de la carpeta de la reunión: `acta.md` (Markdown), `acta.docx` (Word) y `acta.pdf`. Word y PDF conservan el formato: títulos y subtítulos, negritas, cursivas, listas, citas, tablas, enlaces y separadores. Cada versión del acta tiene también sus tres archivos en la subcarpeta `actas/`, y al editarla se actualizan los tres.
+- El botón **[ Guardar ]** guarda una copia donde elijas, en Word, PDF o Markdown.
+- Para leer el acta con más espacio, pulsa el botón de las flechas (⟷) en la cabecera del panel lateral: se amplía hasta dejar la transcripción en su ancho mínimo. Púlsalo otra vez para volver al ancho anterior. También puedes arrastrar el separador hasta ese mismo límite.
 
 ---
 
@@ -249,7 +274,14 @@ Meetings/
     ├── transcript.md      # Transcripción completa en Markdown
     ├── transcript.txt     # Transcripción en texto plano
     ├── audio.mp3          # Grabación de audio comprimida
-    └── acta.md            # Acta ejecutiva generada con IA (si se solicitó)
+    ├── acta.md            # Acta ejecutiva generada con IA (si se solicitó)
+    ├── acta.docx          # La misma acta en Word
+    ├── acta.pdf           # La misma acta en PDF
+    ├── actas/             # Todas las versiones del acta (.md, .docx y .pdf de cada una)
+    └── capturas/          # Capturas de pantalla de la ventana (si se activaron)
+        ├── 00-00-03_captura_001_2026-10-01_10-00-03.jpg
+        ├── 00-12-30_captura_002_2026-10-01_10-12-30.jpg
+        └── index.json     # Archivo, instante relativo y absoluto, % de cambio de cada captura
 ```
 
 ---

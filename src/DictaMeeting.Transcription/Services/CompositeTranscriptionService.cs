@@ -14,15 +14,14 @@ public class CompositeTranscriptionService : ITranscriptionService
 {
     private readonly WhisperTranscriptionService _whisperService;
     private readonly SherpaQwenTranscriptionService _qwenService;
+    private readonly SherpaOfflineTranscriptionService? _offlineService;
     private readonly ILogger<CompositeTranscriptionService>? _logger;
 
     private ModelSize _currentModel = ModelSize.Qwen3_06B;
     private LanguageMode _currentLanguage = LanguageMode.Auto;
     private bool _disposed;
 
-    public bool IsInitialized => TranscriptionModelInfo.IsQwenModel(_currentModel)
-        ? _qwenService.IsInitialized
-        : _whisperService.IsInitialized;
+    public bool IsInitialized => EngineFor(_currentModel).IsInitialized;
 
     public ModelSize CurrentModel => _currentModel;
 
@@ -34,35 +33,41 @@ public class CompositeTranscriptionService : ITranscriptionService
             _currentLanguage = value;
             _whisperService.CurrentLanguage = value;
             _qwenService.CurrentLanguage = value;
+            if (_offlineService != null) _offlineService.CurrentLanguage = value;
         }
     }
 
     public CompositeTranscriptionService(
         WhisperTranscriptionService whisperService,
         SherpaQwenTranscriptionService qwenService,
-        ILogger<CompositeTranscriptionService>? logger = null)
+        ILogger<CompositeTranscriptionService>? logger = null,
+        SherpaOfflineTranscriptionService? offlineService = null)
     {
         _whisperService = whisperService;
         _qwenService = qwenService;
+        _offlineService = offlineService;
         _logger = logger;
+    }
+
+    /// <summary>Motor que ejecuta cada modelo: Qwen3, Parakeet/Cohere (sherpa-onnx) o Whisper.</summary>
+    private ITranscriptionService EngineFor(ModelSize modelSize)
+    {
+        if (TranscriptionModelInfo.IsQwenModel(modelSize)) return _qwenService;
+        if (TranscriptionModelInfo.IsSherpaOfflineModel(modelSize))
+        {
+            return _offlineService ?? throw new NotSupportedException($"El motor para {modelSize} no está disponible.");
+        }
+
+        return _whisperService;
     }
 
     public async Task InitializeAsync(ModelSize modelSize, CancellationToken cancellationToken = default)
     {
         _currentModel = modelSize;
-
-        if (TranscriptionModelInfo.IsQwenModel(modelSize))
-        {
-            _logger?.LogInformation("Enrutando inicialización al motor Qwen3-ASR para modelo {Model}.", modelSize);
-            _qwenService.CurrentLanguage = _currentLanguage;
-            await _qwenService.InitializeAsync(modelSize, cancellationToken);
-        }
-        else
-        {
-            _logger?.LogInformation("Enrutando inicialización al motor Whisper para modelo {Model}.", modelSize);
-            _whisperService.CurrentLanguage = _currentLanguage;
-            await _whisperService.InitializeAsync(modelSize, cancellationToken);
-        }
+        var engine = EngineFor(modelSize);
+        _logger?.LogInformation("Enrutando inicialización al motor {Engine} para el modelo {Model}.", engine.GetType().Name, modelSize);
+        engine.CurrentLanguage = _currentLanguage;
+        await engine.InitializeAsync(modelSize, cancellationToken);
     }
 
     public Task<IReadOnlyList<TranscriptSegment>> TranscribeAudioFileAsync(
@@ -80,14 +85,34 @@ public class CompositeTranscriptionService : ITranscriptionService
         IProgress<double>? progress = null,
         CancellationToken cancellationToken = default)
     {
-        if (TranscriptionModelInfo.IsQwenModel(modelSize))
+        var engine = EngineFor(modelSize);
+        _logger?.LogInformation("Transcribiendo archivo con {Engine} ({Model}, {Lang}).", engine.GetType().Name, modelSize, language);
+        var raw = await engine.TranscribeAudioFileAsync(audioFilePath, modelSize, language, progress, cancellationToken);
+
+        return Sanitize(raw, language, modelSize);
+    }
+
+    /// <summary>Última barrera común a todos los motores: alfabetos ajenos al idioma y bucles de repetición.</summary>
+    private IReadOnlyList<TranscriptSegment> Sanitize(IReadOnlyList<TranscriptSegment> raw, LanguageMode language, ModelSize modelSize)
+    {
+        var originalTexts = raw.Select(s => s.Text).ToList();
+        var cleaned = AsrOutputSanitizer.CleanSegments(raw, language);
+
+        int changed = 0;
+        for (int i = 0; i < raw.Count; i++)
         {
-            _logger?.LogInformation("Transcribiendo archivo con motor Qwen3-ASR ({Model}, {Lang}).", modelSize, language);
-            return await _qwenService.TranscribeAudioFileAsync(audioFilePath, modelSize, language, progress, cancellationToken);
+            if (!string.Equals(raw[i].Text, originalTexts[i], StringComparison.Ordinal)) changed++;
         }
 
-        _logger?.LogInformation("Transcribiendo archivo con motor Whisper ({Model}, {Lang}).", modelSize, language);
-        return await _whisperService.TranscribeAudioFileAsync(audioFilePath, modelSize, language, progress, cancellationToken);
+        int removed = raw.Count - cleaned.Count;
+        if (changed > 0 || removed > 0)
+        {
+            _logger?.LogInformation(
+                "Limpieza de la salida de {Model}: {Changed} segmento(s) corregido(s) y {Removed} descartado(s) por alfabeto ajeno al idioma o bucle de repetición.",
+                modelSize, changed, removed);
+        }
+
+        return cleaned;
     }
 
     public async Task<TranscriptSegment?> TranscribeAudioChunkAsync(
@@ -95,12 +120,15 @@ public class CompositeTranscriptionService : ITranscriptionService
         TimeSpan offset,
         CancellationToken cancellationToken = default)
     {
-        if (TranscriptionModelInfo.IsQwenModel(_currentModel))
+        var segment = await EngineFor(_currentModel).TranscribeAudioChunkAsync(pcmAudioData, offset, cancellationToken);
+
+        if (segment == null)
         {
-            return await _qwenService.TranscribeAudioChunkAsync(pcmAudioData, offset, cancellationToken);
+            return null;
         }
 
-        return await _whisperService.TranscribeAudioChunkAsync(pcmAudioData, offset, cancellationToken);
+        segment.Text = AsrOutputSanitizer.CleanText(segment.Text, _currentLanguage);
+        return string.IsNullOrWhiteSpace(segment.Text) || !segment.Text.Any(char.IsLetterOrDigit) ? null : segment;
     }
 
     public void Dispose()
@@ -109,5 +137,6 @@ public class CompositeTranscriptionService : ITranscriptionService
         _disposed = true;
         _whisperService.Dispose();
         _qwenService.Dispose();
+        _offlineService?.Dispose();
     }
 }

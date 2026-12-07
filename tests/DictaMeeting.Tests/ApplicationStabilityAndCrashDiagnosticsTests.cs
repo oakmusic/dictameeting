@@ -263,9 +263,9 @@ public class ApplicationStabilityAndCrashDiagnosticsTests
         await repo.SaveMeetingAsync(m1);
         await repo.SaveMeetingAsync(m2);
 
-        // Simular clic rápido repetido en pestaña de historial
-        vm.SelectHistoryTabCommand.Execute(null);
-        vm.SelectHistoryTabCommand.Execute(null);
+        // Simular clic rápido repetido en «← Reuniones»
+        vm.ShowMeetingsHomeCommand.Execute(null);
+        vm.ShowMeetingsHomeCommand.Execute(null);
 
         await vm.LoadSavedMeetingsAsync();
 

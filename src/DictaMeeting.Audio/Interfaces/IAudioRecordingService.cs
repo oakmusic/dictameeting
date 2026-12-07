@@ -8,4 +8,7 @@ public interface IAudioRecordingService : IDisposable
     void StartRecording(string destinationCompressedFilePath);
     void WriteChunk(ReadOnlySpan<float> floatSamples);
     Task<string> StopRecordingAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Descarta una grabación que no ha llegado a arrancar: cierra y borra el archivo temporal.</summary>
+    void AbortRecording();
 }

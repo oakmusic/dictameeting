@@ -110,58 +110,171 @@ public class MeetingWorkspaceNavigationTests
     }
 
     [Fact]
-    public async Task ExploringHistory_AutoLoadsMeetingIntoWorkspaceWhileStayingInHistoryTab()
+    public async Task SelectingMeetingInList_DoesNotLoadItIntoTheMeetingPage()
     {
         var (vm, repo, meetingService) = CreateTestFixture();
 
-        var m1 = new Meeting
+        await repo.SaveMeetingAsync(new Meeting
         {
             Id = "m1",
             Title = "Reunión Alfa",
             State = MeetingState.Completed,
-            Transcript = new List<TranscriptSegment>
-            {
-                new() { SpeakerId = "SPEAKER_00", Text = "Texto de la reunión Alfa" }
-            }
-        };
-        var m2 = new Meeting
-        {
-            Id = "m2",
-            Title = "Reunión Beta",
-            State = MeetingState.Completed,
-            Transcript = new List<TranscriptSegment>
-            {
-                new() { SpeakerId = "SPEAKER_00", Text = "Texto de la reunión Beta" }
-            }
-        };
-        await repo.SaveMeetingAsync(m1);
-        await repo.SaveMeetingAsync(m2);
+            Transcript = new List<TranscriptSegment> { new() { SpeakerId = "SPEAKER_00", Text = "Texto de la reunión Alfa" } }
+        });
 
-        // El usuario navega a la pestaña Historial (Tab 1)
-        vm.SelectedNavigationTab = 1;
+        // La app arranca en «Reuniones»
+        Assert.Equal(MainViewModel.HomePageTab, vm.SelectedNavigationTab);
+        Assert.True(vm.IsHomePage);
         await vm.LoadSavedMeetingsAsync();
 
-        // Selecciona Reunión Alfa
-        vm.SelectedHistoricalMeeting = vm.SavedMeetings.FirstOrDefault(x => x.Id == "m1");
-        Assert.NotNull(vm.SelectedHistoricalMeeting);
+        // Seleccionar no abre ni carga nada (F4): solo el clic en la fila (OpenMeetingCommand) abre la reunión
+        vm.SelectedHistoricalMeeting = vm.SavedMeetings.First(x => x.Id == "m1");
 
-        // Verificar que NO cambia la pestaña, pero SÍ carga automáticamente la reunión en el workspace
-        Assert.Equal(1, vm.SelectedNavigationTab);
-        Assert.Equal("m1", meetingService.CurrentMeeting?.Id);
-        Assert.Equal("Reunión Alfa", vm.MeetingTitle);
-        Assert.Single(vm.TranscriptSegments);
-        Assert.Equal("Texto de la reunión Alfa", vm.TranscriptSegments[0].Text);
+        Assert.Equal(MainViewModel.HomePageTab, vm.SelectedNavigationTab);
+        Assert.Null(meetingService.CurrentMeeting);
+        Assert.Empty(vm.TranscriptSegments);
+    }
 
-        // Selecciona Reunión Beta
-        vm.SelectedHistoricalMeeting = vm.SavedMeetings.FirstOrDefault(x => x.Id == "m2");
-        Assert.NotNull(vm.SelectedHistoricalMeeting);
+    [Fact]
+    public async Task BackToMeetings_ReturnsToHomeAndKeepsOpenMeeting()
+    {
+        var (vm, repo, _) = CreateTestFixture();
+        await repo.SaveMeetingAsync(new Meeting { Id = "m1", Title = "Reunión Alfa", State = MeetingState.Completed });
+        await vm.LoadSavedMeetingsAsync();
 
-        // Sigue en la pestaña Historial y el workspace se sincroniza automáticamente con la reunión Beta
-        Assert.Equal(1, vm.SelectedNavigationTab);
-        Assert.Equal("m2", meetingService.CurrentMeeting?.Id);
-        Assert.Equal("Reunión Beta", vm.MeetingTitle);
-        Assert.Single(vm.TranscriptSegments);
-        Assert.Equal("Texto de la reunión Beta", vm.TranscriptSegments[0].Text);
+        await vm.OpenMeetingCommand.ExecuteAsync(vm.SavedMeetings[0]);
+        Assert.True(vm.IsMeetingPage);
+
+        vm.ShowMeetingsHomeCommand.Execute(null);
+
+        Assert.True(vm.IsHomePage);
+        Assert.Equal("m1", vm.CurrentOpenMeeting?.Id);
+    }
+
+    [Fact]
+    public async Task Search_FiltersInMemoryByTitleParticipantAndTranscript()
+    {
+        var (vm, repo, _) = CreateTestFixture();
+        await repo.SaveMeetingAsync(new Meeting { Id = "a", Title = "Presupuesto 2027", State = MeetingState.Completed, Date = DateTime.Now });
+        await repo.SaveMeetingAsync(new Meeting
+        {
+            Id = "b",
+            Title = "Comité",
+            State = MeetingState.Completed,
+            Date = DateTime.Now.AddHours(-1),
+            ExpectedParticipants = new List<string> { "Lucía Pérez" }
+        });
+        await repo.SaveMeetingAsync(new Meeting
+        {
+            Id = "c",
+            Title = "Seguimiento",
+            State = MeetingState.Completed,
+            Date = DateTime.Now.AddHours(-2),
+            Transcript = new List<TranscriptSegment> { new() { SpeakerId = "SPEAKER_00", Text = "Hablamos del contrato de mantenimiento" } }
+        });
+        await vm.LoadSavedMeetingsAsync();
+        Assert.Equal(3, vm.SavedMeetings.Count);
+
+        // Se borra todo del disco: si la búsqueda releyera el repositorio, no encontraría nada
+        repo.Meetings.Clear();
+
+        vm.HistorySearchQuery = "presupuesto";
+        Assert.Equal(new[] { "a" }, vm.SavedMeetings.Select(m => m.Id));
+
+        vm.HistorySearchQuery = "lucía";
+        Assert.Equal(new[] { "b" }, vm.SavedMeetings.Select(m => m.Id));
+
+        vm.HistorySearchQuery = "contrato";
+        Assert.Equal(new[] { "c" }, vm.SavedMeetings.Select(m => m.Id));
+
+        vm.HistorySearchQuery = "nada parecido";
+        Assert.Empty(vm.SavedMeetings);
+        Assert.True(vm.HasNoSearchResults);
+        Assert.False(vm.HasNoMeetings);
+
+        vm.HistorySearchQuery = string.Empty;
+        Assert.Equal(3, vm.SavedMeetings.Count);
+    }
+
+    [Fact]
+    public async Task EmptyHistory_ShowsEmptyState()
+    {
+        var (vm, _, _) = CreateTestFixture();
+        await vm.LoadSavedMeetingsAsync();
+
+        Assert.True(vm.HasNoMeetings);
+        Assert.False(vm.HasNoSearchResults);
+    }
+
+    [Theory]
+    [InlineData("2026-12-09 18:00", MeetingDateGroup.Today)]
+    [InlineData("2026-12-08 09:00", MeetingDateGroup.Yesterday)]
+    [InlineData("2026-12-07 09:00", MeetingDateGroup.ThisWeek)]   // lunes de la misma semana
+    [InlineData("2026-12-06 09:00", MeetingDateGroup.ThisMonth)]  // domingo anterior
+    [InlineData("2026-12-01 09:00", MeetingDateGroup.ThisMonth)]
+    [InlineData("2026-11-30 09:00", MeetingDateGroup.Older)]
+    public void DateGroup_IsComputedFromTheMeetingDay(string date, MeetingDateGroup expected)
+    {
+        var now = new DateTime(2026, 12, 9, 20, 0, 0); // miércoles
+        Assert.Equal(expected, MeetingHistoryItemViewModel.GetDateGroup(DateTime.Parse(date, System.Globalization.CultureInfo.InvariantCulture), now));
+    }
+
+    [Fact]
+    public void RowStatusBadge_OnlyMarksExceptions()
+    {
+        var completed = new MeetingHistoryItemViewModel(new Meeting { ProcessingStatus = ProcessingStatus.Completed });
+        Assert.False(completed.HasStatusBadge);
+
+        var failed = new MeetingHistoryItemViewModel(new Meeting { ProcessingStatus = ProcessingStatus.Error });
+        Assert.True(failed.HasStatusBadge);
+
+        var processing = new MeetingHistoryItemViewModel(new Meeting { ProcessingStatus = ProcessingStatus.Processing, ProcessingProgress = 0.45 });
+        Assert.Contains("45", processing.StatusBadgeText);
+
+        completed.IsRecordingNow = true;
+        Assert.True(completed.HasStatusBadge);
+    }
+
+    [Fact]
+    public void RecordingPill_IsHiddenOnTheMeetingPageAndWhenNotRecording()
+    {
+        var (vm, _, _) = CreateTestFixture();
+
+        Assert.False(vm.ShowRecordingPill);
+
+        vm.CurrentState = MeetingState.Recording;
+        Assert.True(vm.IsHomePage);
+        Assert.True(vm.ShowRecordingPill);
+
+        vm.ShowMeetingPageCommand.Execute(null);
+        Assert.False(vm.ShowRecordingPill);
+
+        vm.ShowMeetingsHomeCommand.Execute(null);
+        Assert.True(vm.ShowRecordingPill);
+
+        vm.CurrentState = MeetingState.Completed;
+        Assert.False(vm.ShowRecordingPill);
+    }
+
+    [Fact]
+    public void Settings_WhileRecording_KeepsThePillVisibleAndBackReturnsToTheMeeting()
+    {
+        var (vm, _, _) = CreateTestFixture();
+
+        vm.CurrentState = MeetingState.Recording;
+        vm.ShowMeetingPageCommand.Execute(null);
+        Assert.False(vm.ShowRecordingPill);
+
+        // Ajustes es una página más: la grabación sigue a la vista y no se pierde la reunión
+        vm.OpenGlobalSettingsCommand.Execute(null);
+        Assert.True(vm.IsSettingsPage);
+        Assert.False(vm.IsMeetingPage);
+        Assert.True(vm.ShowRecordingPill);
+
+        vm.CloseSettingsCommand.Execute(null);
+        Assert.True(vm.IsMeetingPage);
+        Assert.False(vm.ShowRecordingPill);
+        Assert.True(vm.IsRecording);
     }
 
     [Fact]

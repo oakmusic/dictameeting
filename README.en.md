@@ -13,6 +13,23 @@ Optionally, it generates structured executive meeting minutes with Artificial In
 
 ---
 
+## 📸 Screenshots
+
+<p align="center">
+  <img src="doc/screenshots/reunion-transcripcion.png" alt="Completed meeting: participants, detected voices, transcript synced with the audio and per-section summary" width="100%">
+  <br><em>Completed meeting: identified voices, final transcript synced with the player, and per-section summary.</em>
+</p>
+
+| | |
+|:---:|:---:|
+| <img src="doc/screenshots/grabacion-en-vivo.png" alt="Recording in progress with live transcript and summary"><br>**Live recording** — local transcript and summary while people talk | <img src="doc/screenshots/preparar-reunion.png" alt="Preparing a new meeting"><br>**Meeting setup** — audio sources, language, models and attendees |
+| <img src="doc/screenshots/reunion-acta.png" alt="AI-generated minutes"><br>**AI minutes** — summary, decisions and action table, saved as Markdown, Word and PDF | <img src="doc/screenshots/reunion-capturas.png" alt="Shared-window screenshots"><br>**Screen captures** — one image per slide, linked to the moment in the meeting |
+| <img src="doc/screenshots/reuniones.png" alt="Meeting history"><br>**History** — search by title, participant or spoken text | <img src="doc/screenshots/ajustes-transcripcion.png" alt="Transcription and model settings"><br>**Local models** — live and final model selection and download management |
+
+<sub>The screenshots show a fictional meeting created for the demo, with the interface in Spanish (English is also available).</sub>
+
+---
+
 ## ✨ Key Features
 
 - **Total Privacy & Local Processing**:
@@ -32,7 +49,7 @@ Optionally, it generates structured executive meeting minutes with Artificial In
   - Integrated audio player that highlights the exact spoken phrase being heard and lets you seek to any point in the recording by clicking on the transcript.
 - **Executive Summaries & Meeting Minutes**:
   - **Continuous Local Summary**: Live summary cards generated during the meeting using embedded local LLM models (Qwen 2.5 via LLamaSharp).
-  - **AI Minutes Generation**: Complete executive minutes (summary, decisions, action items table, and follow-ups) via OpenRouter or OpenAI-compatible custom servers.
+  - **AI Minutes Generation**: Complete executive minutes (summary, decisions, action items table, and follow-ups) via OpenRouter or OpenAI-compatible custom servers. Every set of minutes is saved as **Markdown, Word (.docx) and PDF** with the same formatting (headings, bold, lists, tables…).
 - **Smart Model Management**:
   - **First-Run Wizard**: Guided onboarding to download recommended baseline models on first launch.
   - **Configurable Model Location**: Store neural models in the default location (`%LocalAppData%\DictaMeeting\models`) or on secondary drives with an integrated safe migration tool.
@@ -41,12 +58,16 @@ Optionally, it generates structured executive meeting minutes with Artificial In
 - **Complete History & Export**:
   - Real-time search across meetings by date, title, or spoken text.
   - One-click export to **Markdown (.md)**, **Plain Text (.txt)**, and **Structured JSON (.json)**.
+- **Shared Window Screenshots (optional)**:
+  - While recording, checks the chosen window (Teams, Zoom, Meet…) every minute (30 s, 60 s or 120 s) using *Windows Graphics Capture* and only saves an image when its content changes significantly: one screenshot per slide instead of hundreds of duplicates.
+  - Ignores the margins where participant cameras appear, pauses while the window is minimized and warns if it is closed, without affecting audio.
+  - Off by default. Images (JPEG, 80% quality) and their index (`capturas/index.json`) are stored only in the local meeting folder.
 
 ---
 
 ## 🛠 System Requirements
 
-- **Operating System**: Windows 10 (version 1809 or higher) or Windows 11 (64-bit).
+- **Operating System**: Windows 10 (version 1809 or higher) or Windows 11 (64-bit). Window screenshots require Windows 10 version 1903 or later; on older versions the feature is disabled and the rest of the app works normally.
 - **Processor (CPU)**: Multi-core x64 CPU (Intel Core i5/i7/i9 8th Gen or higher, or AMD Ryzen 3000 series or higher). No dedicated GPU required.
 - **RAM**: 8 GB minimum (16 GB recommended for medium final models and acoustic diarization).
 - **Storage**: ~1.5 GB free disk space for recommended baseline models.
@@ -105,13 +126,14 @@ DictaMeeting/
 │   ├── DictaMeeting.Diarization/     # Acoustic segmentation and speaker diarization (PyAnnote)
 │   ├── DictaMeeting.AI/              # AI clients (OpenRouter, OpenAI-compatible, local LLamaSharp)
 │   ├── DictaMeeting.Infrastructure/  # Disk persistence, exporters, and DPAPI security
+│   ├── DictaMeeting.ScreenCapture/   # Window screenshots (Windows Graphics Capture), change detection, and storage
 │   ├── DictaMeeting.Launcher/        # Native Win32 launcher for clean console-less startup
 │   └── DictaMeeting.App/             # WPF UI (MVVM, themes, i18n, and onboarding wizard)
 ├── tests/
 │   └── DictaMeeting.Tests/           # Full unit and integration test suite
 ├── installer/                        # Inno Setup packaging script
 ├── scripts/                          # Build and distribution packaging scripts
-├── THIRD-PARTY-NOTICES.md            # Third-party dependencies and model licenses
+├── doc/                              # Documentation: guides, architecture, models and third-party notices
 ├── LICENSE                           # Project MIT License
 └── README.md                         # Main project guide (Spanish)
 ```
@@ -129,15 +151,14 @@ DictaMeeting/
 
 | Document | English Language 🇬🇧 | Spanish Language 🇪🇸 | Description |
 |---|---|---|---|
-| **User Guide** | [USER_GUIDE.en.md](USER_GUIDE.en.md) | [USER_GUIDE.md](USER_GUIDE.md) | Step-by-step end-user guide (capture, loopback, diarization, minutes, and export). |
-| **System Architecture** | [ARCHITECTURE.en.md](ARCHITECTURE.en.md) | [ARCHITECTURE.md](ARCHITECTURE.md) | Architectural tenets, system layers, two-phase pipeline, and dependency diagrams. |
-| **Developer Reference** | [DEVELOPER_GUIDE.en.md](DEVELOPER_GUIDE.en.md) | [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md) | Technical reference for developers, service contracts, threading, and async channels. |
-| **AI Models Guide** | [MODELS.en.md](MODELS.en.md) | [MODELS.md](MODELS.md) | Technical details for Silero VAD, Qwen3-ASR, Whisper, PyAnnote, and local Qwen 2.5. |
-| **Troubleshooting & FAQ** | [TROUBLESHOOTING.en.md](TROUBLESHOOTING.en.md) | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Common questions, audio device troubleshooting, Teams/Zoom loopback, and performance tuning. |
-| **Contributing Guide** | [CONTRIBUTING.md](CONTRIBUTING.md) | [CONTRIBUTING.es.md](CONTRIBUTING.es.md) | MVVM code conventions, pull request workflows, and development guidelines. |
-| **Security Policy** | [SECURITY.md](SECURITY.md) | [SECURITY.es.md](SECURITY.es.md) | Supported versions, Windows DPAPI encryption model, and vulnerability reporting. |
-| **Third-Party Notices** | [THIRD-PARTY-NOTICES.en.md](THIRD-PARTY-NOTICES.en.md) | [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) | Licenses for .NET packages, native C++ runtimes, and neural AI models. |
-| **Development Plan** | [PLAN.en.md](PLAN.en.md) | [PLAN.md](PLAN.md) | Technical roadmap and comprehensive history of all 10 completed development phases. |
+| **User Guide** | [USER_GUIDE.en.md](doc/USER_GUIDE.en.md) | [USER_GUIDE.md](doc/USER_GUIDE.md) | Step-by-step end-user guide (capture, loopback, diarization, minutes, and export). |
+| **System Architecture** | [ARCHITECTURE.en.md](doc/ARCHITECTURE.en.md) | [ARCHITECTURE.md](doc/ARCHITECTURE.md) | Architectural tenets, system layers, two-phase pipeline, and dependency diagrams. |
+| **Developer Reference** | [DEVELOPER_GUIDE.en.md](doc/DEVELOPER_GUIDE.en.md) | [DEVELOPER_GUIDE.md](doc/DEVELOPER_GUIDE.md) | Technical reference for developers, service contracts, threading, and async channels. |
+| **AI Models Guide** | [MODELS.en.md](doc/MODELS.en.md) | [MODELS.md](doc/MODELS.md) | Technical details for Silero VAD, Qwen3-ASR, Whisper, PyAnnote, and local Qwen 2.5. |
+| **Troubleshooting & FAQ** | [TROUBLESHOOTING.en.md](doc/TROUBLESHOOTING.en.md) | [TROUBLESHOOTING.md](doc/TROUBLESHOOTING.md) | Common questions, audio device troubleshooting, Teams/Zoom loopback, and performance tuning. |
+| **Contributing Guide** | [CONTRIBUTING.md](doc/CONTRIBUTING.md) | [CONTRIBUTING.es.md](doc/CONTRIBUTING.es.md) | MVVM code conventions, pull request workflows, and development guidelines. |
+| **Security Policy** | [SECURITY.md](doc/SECURITY.md) | [SECURITY.es.md](doc/SECURITY.es.md) | Supported versions, Windows DPAPI encryption model, and vulnerability reporting. |
+| **Third-Party Notices** | [THIRD-PARTY-NOTICES.en.md](doc/THIRD-PARTY-NOTICES.en.md) | [THIRD-PARTY-NOTICES.md](doc/THIRD-PARTY-NOTICES.md) | Licenses for .NET packages, native C++ runtimes, and neural AI models. |
 
 ---
 
@@ -145,5 +166,5 @@ DictaMeeting/
 
 This project is licensed under the **MIT License**. See the [LICENSE](LICENSE) file for details.
 
-For third-party library licenses and neural model terms, refer to [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) ([English](THIRD-PARTY-NOTICES.en.md)).
+For third-party library licenses and neural model terms, refer to [THIRD-PARTY-NOTICES.md](doc/THIRD-PARTY-NOTICES.md) ([English](doc/THIRD-PARTY-NOTICES.en.md)).
 

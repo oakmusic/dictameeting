@@ -84,9 +84,7 @@ public class ModelManagerTests : IDisposable
         var models = manager.GetAvailableModels();
         var tinyModel = models.First(m => m.Size == ModelSize.Tiny);
 
-        // Crear archivo simulado con más de 1 MB
-        var dummyData = new byte[1024 * 1024 + 100];
-        File.WriteAllBytes(tinyModel.LocalPath, dummyData);
+        WriteSparseModelFile(tinyModel.LocalPath, (long)(tinyModel.FileSizeBytes * 0.995));
 
         // Act
         var refreshedModels = manager.GetAvailableModels();
@@ -94,6 +92,19 @@ public class ModelManagerTests : IDisposable
 
         // Assert
         Assert.True(refreshedTiny.IsDownloaded);
+    }
+
+    [Fact]
+    public void ModelIsDownloaded_ReturnsFalse_ForPartialOrInvalidWhisperModel()
+    {
+        var manager = new ModelManager(_testModelsFolder);
+        var tinyModel = manager.GetAvailableModels().First(m => m.Size == ModelSize.Tiny);
+        File.WriteAllBytes(tinyModel.LocalPath, new byte[4 * 1024 * 1024]);
+
+        var refreshed = manager.GetAvailableModels().First(m => m.Size == ModelSize.Tiny);
+
+        Assert.False(refreshed.IsDownloaded);
+        Assert.True(manager.IsModelIncomplete(ModelSize.Tiny));
     }
 
     [Fact]
@@ -105,15 +116,33 @@ public class ModelManagerTests : IDisposable
         var qwen06 = models.First(m => m.Size == ModelSize.Qwen3_06B);
 
         Directory.CreateDirectory(qwen06.LocalPath);
-        File.WriteAllText(Path.Combine(qwen06.LocalPath, "conv_frontend.onnx"), "dummy");
-        File.WriteAllText(Path.Combine(qwen06.LocalPath, "encoder.int8.onnx"), "dummy");
-        File.WriteAllText(Path.Combine(qwen06.LocalPath, "decoder.int8.onnx"), "dummy");
+        WriteSparseModelFile(Path.Combine(qwen06.LocalPath, "conv_frontend.onnx"), (long)(44_148_281 * 0.995));
+        WriteSparseModelFile(Path.Combine(qwen06.LocalPath, "encoder.int8.onnx"), (long)(182_491_662 * 0.995));
+        WriteSparseModelFile(Path.Combine(qwen06.LocalPath, "decoder.int8.onnx"), (long)(755_914_231 * 0.995));
+        var tokenizer = Path.Combine(qwen06.LocalPath, "tokenizer");
+        Directory.CreateDirectory(tokenizer);
+        WriteSparseModelFile(Path.Combine(tokenizer, "merges.txt"), (long)(1_671_853 * 0.995));
+        WriteSparseModelFile(Path.Combine(tokenizer, "tokenizer_config.json"), (long)(12_487 * 0.995));
+        WriteSparseModelFile(Path.Combine(tokenizer, "vocab.json"), (long)(2_776_833 * 0.995));
 
         // Act
         var refreshed = manager.GetAvailableModels().First(m => m.Size == ModelSize.Qwen3_06B);
 
         // Assert
         Assert.True(refreshed.IsDownloaded);
+    }
+
+    [Fact]
+    public void ModelIsNotDownloaded_ForQwen3_WhenTokenizerFilesAreMissing()
+    {
+        var manager = new ModelManager(_testModelsFolder);
+        var qwen06 = manager.GetAvailableModels().First(m => m.Size == ModelSize.Qwen3_06B);
+        Directory.CreateDirectory(qwen06.LocalPath);
+        WriteSparseModelFile(Path.Combine(qwen06.LocalPath, "conv_frontend.onnx"), (long)(44_148_281 * 0.995));
+        WriteSparseModelFile(Path.Combine(qwen06.LocalPath, "encoder.int8.onnx"), (long)(182_491_662 * 0.995));
+        WriteSparseModelFile(Path.Combine(qwen06.LocalPath, "decoder.int8.onnx"), (long)(755_914_231 * 0.995));
+
+        Assert.False(manager.GetAvailableModels().First(m => m.Size == ModelSize.Qwen3_06B).IsDownloaded);
     }
 
     [Fact]
@@ -145,9 +174,14 @@ public class ModelManagerTests : IDisposable
         var qwen06 = manager.GetAvailableModels().First(m => m.Size == ModelSize.Qwen3_06B);
 
         Directory.CreateDirectory(qwen06.LocalPath);
-        File.WriteAllText(Path.Combine(qwen06.LocalPath, "conv_frontend.onnx"), "dummy");
-        File.WriteAllText(Path.Combine(qwen06.LocalPath, "encoder.int8.onnx"), "dummy");
-        File.WriteAllText(Path.Combine(qwen06.LocalPath, "decoder.int8.onnx"), "dummy");
+        WriteSparseModelFile(Path.Combine(qwen06.LocalPath, "conv_frontend.onnx"), (long)(44_148_281 * 0.995));
+        WriteSparseModelFile(Path.Combine(qwen06.LocalPath, "encoder.int8.onnx"), (long)(182_491_662 * 0.995));
+        WriteSparseModelFile(Path.Combine(qwen06.LocalPath, "decoder.int8.onnx"), (long)(755_914_231 * 0.995));
+        var tokenizer = Path.Combine(qwen06.LocalPath, "tokenizer");
+        Directory.CreateDirectory(tokenizer);
+        WriteSparseModelFile(Path.Combine(tokenizer, "merges.txt"), (long)(1_671_853 * 0.995));
+        WriteSparseModelFile(Path.Combine(tokenizer, "tokenizer_config.json"), (long)(12_487 * 0.995));
+        WriteSparseModelFile(Path.Combine(tokenizer, "vocab.json"), (long)(2_776_833 * 0.995));
 
         Assert.True(Directory.Exists(qwen06.LocalPath));
 
@@ -170,5 +204,16 @@ public class ModelManagerTests : IDisposable
             }
         }
         catch { }
+    }
+
+    private static void WriteSparseModelFile(string path, long length)
+    {
+        using var stream = File.Create(path);
+        stream.SetLength(length);
+        if (Path.GetExtension(path).Equals(".bin", StringComparison.OrdinalIgnoreCase))
+        {
+            stream.Position = 0;
+            stream.Write([0x6C, 0x6D, 0x67, 0x67]);
+        }
     }
 }

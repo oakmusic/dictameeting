@@ -277,11 +277,11 @@ public static class CrashDiagnosticTracker
     {
         try
         {
-            return Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "1.0.0.0";
+            return Assembly.GetExecutingAssembly().GetName().Version?.ToString(2) ?? "2.0";
         }
         catch
         {
-            return "1.0.0.0";
+            return "2.0";
         }
     }
 

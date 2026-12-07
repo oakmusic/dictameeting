@@ -53,6 +53,21 @@ public sealed class AudioPlayerService : IAudioPlayerService
         set => _player.IsMuted = value;
     }
 
+    private double _playbackRate = 1.0;
+
+    public double PlaybackRate
+    {
+        get => _playbackRate;
+        set
+        {
+            _playbackRate = Math.Clamp(value, 0.5, 3.0);
+            // MediaPlayer empieza a sonar si se cambia SpeedRatio sin estar en pausa: con el audio parado,
+            // la velocidad se aplica al pulsar play (Play() la vuelve a fijar)
+            if (!_isPlaying) return;
+            try { _player.SpeedRatio = _playbackRate; } catch { /* sin medio abierto */ }
+        }
+    }
+
     public event EventHandler? PositionChanged;
     public event EventHandler? PlaybackStateChanged;
     public event EventHandler? MediaOpened;
@@ -94,6 +109,8 @@ public sealed class AudioPlayerService : IAudioPlayerService
         {
             HasAudio = true;
             _player.Open(new Uri(audioFilePath, UriKind.Absolute));
+            // Abrir una reunión no reproduce nada: el medio queda en pausa hasta que se pulse play
+            HoldPaused();
             PlaybackStateChanged?.Invoke(this, EventArgs.Empty);
             PositionChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -112,6 +129,7 @@ public sealed class AudioPlayerService : IAudioPlayerService
         try
         {
             _player.Play();
+            _player.SpeedRatio = _playbackRate; // Play() restablece la velocidad en algunos medios
             IsPlaying = true;
             _timer.Start();
             PlaybackStateChanged?.Invoke(this, EventArgs.Empty);
@@ -179,6 +197,7 @@ public sealed class AudioPlayerService : IAudioPlayerService
         try
         {
             _player.Position = position;
+            if (!_isPlaying) HoldPaused();
             _position = position;
             PositionChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -254,8 +273,19 @@ public sealed class AudioPlayerService : IAudioPlayerService
             }
         }
 
+        if (!_isPlaying) HoldPaused();
+
         MediaOpened?.Invoke(this, EventArgs.Empty);
         PositionChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Deja el MediaPlayer en pausa explícita. Recién abierto no lo está, y entonces cambiar la posición o la
+    /// velocidad lo pone a sonar sin que el botón de play se entere.
+    /// </summary>
+    private void HoldPaused()
+    {
+        try { _player.Pause(); } catch { /* sin medio abierto */ }
     }
 
     private void OnMediaEnded(object? sender, EventArgs e)

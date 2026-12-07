@@ -104,10 +104,7 @@ public class ConfigurableModelsDirectoryTests : IDisposable
 
         // 2. Qwen3-ASR 0.6B directory
         var qwen06Dir = Path.Combine(modelsDir, "qwen3-asr-0.6b-int8");
-        Directory.CreateDirectory(qwen06Dir);
-        File.WriteAllBytes(Path.Combine(qwen06Dir, "conv_frontend.onnx"), new byte[100]);
-        File.WriteAllBytes(Path.Combine(qwen06Dir, "encoder.int8.onnx"), new byte[100]);
-        File.WriteAllBytes(Path.Combine(qwen06Dir, "decoder.int8.onnx"), new byte[100]);
+        QwenModelTestFiles.CreateValidQwen06Directory(qwen06Dir);
 
         // 3. Junk & Temporaries that should NOT be detected
         File.WriteAllText(Path.Combine(modelsDir, "some_log.log"), "Log data");
@@ -170,10 +167,7 @@ public class ConfigurableModelsDirectoryTests : IDisposable
 
         // Create Qwen 0.6B model in source
         var sourceQwen = Path.Combine(sourceDir, "qwen3-asr-0.6b-int8");
-        Directory.CreateDirectory(sourceQwen);
-        File.WriteAllBytes(Path.Combine(sourceQwen, "conv_frontend.onnx"), new byte[200]);
-        File.WriteAllBytes(Path.Combine(sourceQwen, "encoder.int8.onnx"), new byte[200]);
-        File.WriteAllBytes(Path.Combine(sourceQwen, "decoder.int8.onnx"), new byte[200]);
+        QwenModelTestFiles.CreateValidQwen06Directory(sourceQwen);
 
         // Also create an unknown user file in source that must NOT be deleted
         var userDoc = Path.Combine(sourceDir, "user_readme.txt");

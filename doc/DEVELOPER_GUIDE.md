@@ -19,6 +19,24 @@ Esta guía proporciona la documentación técnica detallada para desarrolladores
 
 ---
 
+### Mantenimiento del espacio en disco
+
+Las carpetas `bin` y `obj` de cada proyecto son salidas regenerables. Se acumulan por configuración (`Debug`/`Release`), framework y runtime: cambiar el framework no elimina las salidas anteriores. Los modelos integrados y las dependencias nativas de NuGet se copian también a las salidas de la aplicación y de las pruebas; compilar sin un runtime concreto puede incluir binarios de otras plataformas.
+
+- Antes de limpiar, cerrar la aplicación y detener compilaciones/pruebas. Revisar que no se hayan guardado reuniones, configuración o modelos únicos dentro de las salidas.
+- Se pueden eliminar las carpetas `bin` y `obj` directamente bajo los proyectos de `src` y `tests`. `dotnet clean` no garantiza eliminar salidas de frameworks o configuraciones antiguos.
+- Conservar `models`, los datos del usuario y la publicación que se utilice para ejecutar la aplicación. No borrar `publish` ni `dist` completos: las aplicaciones portables pueden guardar reuniones allí. Eliminar directorios de empaquetado duplicados solo tras comprobar que existe otra copia idéntica.
+- Para evitar duplicar salidas innecesariamente, utilizar la misma configuración al compilar y probar. Después de limpiar:
+
+```powershell
+dotnet build .\DictaMeeting.sln -c Release
+dotnet test .\tests\DictaMeeting.Tests\DictaMeeting.Tests.csproj -c Release --no-build
+```
+
+La primera compilación regenera las salidas y restaura paquetes si es necesario. Las publicaciones y ZIP conservados son independientes de estas carpetas.
+
+---
+
 ## 📂 2. Estructura de Proyectos y Responsabilidades
 
 La solución `DictaMeeting.sln` se compone de 9 proyectos fuertemente desacoplados:
@@ -31,9 +49,10 @@ La solución `DictaMeeting.sln` se compone de 9 proyectos fuertemente desacoplad
 | `DictaMeeting.Diarization` | Class Library (`net9.0-windows`) | **Diarización de Hablantes**: Extracción de características acústicas, clustering en tiempo real, diarización offline y reconciliador de speakers (`SpeakerReconciler`). |
 | `DictaMeeting.AI` | Class Library (`net9.0-windows`) | **Servicios de IA**: Cliente HTTP para OpenRouter y servidores OpenAI-compatibles, generador de actas y motor local embebido de resumen en vivo vía `LLamaSharp` / `llama.cpp`. |
 | `DictaMeeting.Infrastructure` | Class Library (`net9.0-windows`) | **Infraestructura y Seguridad**: Cifrado con Windows DPAPI (`ProtectedData`), repositorio de reuniones en disco y persistencia de configuración del usuario. |
+| `DictaMeeting.ScreenCapture` | Class Library (`net9.0-windows10.0.19041.0`) | **Capturas de Ventana**: Windows Graphics Capture sobre un HWND, enumeración Win32 de ventanas, detector de cambios (gris + 320 px + blur gaussiano + ROI), almacenamiento JPEG + `index.json` y orquestador en segundo plano. |
 | `DictaMeeting.Launcher` | WinExe C++ / Win32 (`net9.0-windows`) | **Lanzador Nativo**: Proceso ligero Win32 que inicia la aplicación sin abrir una consola CMD/PowerShell no deseada. |
-| `DictaMeeting.App` | WPF Application (`net9.0-windows`) | **Interfaz de Usuario**: Vistas XAML, ViewModels con `CommunityToolkit.Mvvm`, host de inyección de dependencias, estilos modernos obsidian y sistema i18n reactivo. |
-| `DictaMeeting.Tests` | xUnit Test Project (`net9.0-windows`) | **Suite de Pruebas**: Tests unitarios y de integración para todas las capas de la aplicación. |
+| `DictaMeeting.App` | WPF Application (`net9.0-windows10.0.19041.0`) | **Interfaz de Usuario**: Vistas XAML, ViewModels con `CommunityToolkit.Mvvm`, host de inyección de dependencias, estilos modernos obsidian y sistema i18n reactivo. |
+| `DictaMeeting.Tests` | xUnit Test Project (`net9.0-windows10.0.19041.0`) | **Suite de Pruebas**: Tests unitarios y de integración para todas las capas de la aplicación. |
 
 ---
 
@@ -66,6 +85,11 @@ Todos los subsistemas se registran en el contenedor de inyección de dependencia
 ### Seguridad e Infraestructura (`DictaMeeting.Infrastructure`)
 - `ISecureStorageService`: Cifra y descifra cadenas sensibles mediante Windows DPAPI (`DataProtectionScope.CurrentUser`).
 - `IMeetingRepository`: Guarda y recupera sesiones en disco (`meeting.json`, `transcript.md`, `transcript.txt`).
+
+### Capturas de Ventana (`DictaMeeting.ScreenCapture`)
+- `IScreenshotSessionService`: Orquesta la captura periódica durante la grabación (`StartAsync`/`StopAsync`, `SetTarget`, `UpdateSettings`, evento `StatusChanged`).
+- `IWindowCaptureService`, `IWindowEnumerationService`, `IFrameChangeDetector`, `IScreenshotStorageService`: captura WGC, ventanas Win32, detección de cambios y almacenamiento, sustituibles por dobles en pruebas (`WindowScreenshotCaptureTests`).
+- La proyección `Microsoft.Windows.SDK.NET.dll` se excluye de ReadyToRun (`PublishReadyToRunExclude`) para no inflar la distribución.
 
 ---
 
@@ -183,5 +207,8 @@ dotnet test
 .\scripts\build-distribution.ps1 -Configuration Release -Runtime win-x64
 ```
 Los artefactos se depositan en el directorio `dist/`:
-- `dist/DictaMeeting-v1.6.0-win-x64-portable.zip`
-- `dist/installer/DictaMeeting-v1.6.0-Setup.exe`
+- `dist/DictaMeeting-v2.0-win-x64-portable.zip`
+- `dist/installer/DictaMeeting-v2.0-Setup.exe`
+
+> [!NOTE]
+> Desde la 2.0 la versión tiene dos cifras, `MAYOR.MENOR` (2.0, 2.1…): la mayor sube con cambios grandes y la menor con cada entrega. Se cambia en `DictaMeeting.App.csproj` y `DictaMeeting.Launcher.csproj` (`Version` e `InformationalVersion` con dos cifras; `AssemblyVersion` y `FileVersion` con `.0.0` al final, porque .NET exige cuatro), en `app.manifest` del lanzador, en `installer/DictaMeeting-Setup.iss` y en el parámetro `-Version` de `scripts/build-distribution.ps1`.

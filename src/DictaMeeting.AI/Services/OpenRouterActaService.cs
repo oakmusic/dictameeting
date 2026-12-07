@@ -35,6 +35,9 @@ public class OpenRouterActaService : IAiActaService, IAiActaProvider
     public const string OpenRouterApiKeyStorageKey = "OpenRouter_ApiKey";
     public const string DefaultEndpoint = "https://openrouter.ai/api/v1/chat/completions";
     public const string DefaultModel = "openai/gpt-6-luna";
+
+    /// <summary>Modelos con los que empieza la lista de OpenRouter la primera vez; el usuario los cambia en Ajustes.</summary>
+    public static readonly IReadOnlyList<string> DefaultModelIds = new[] { "openai/gpt-6-luna", "qwen/qwen3.8-flash" };
     public const string HttpReferer = "https://github.com/oakmusic/dictameeting";
     public const string AppTitle = "DictaMeeting Windows App";
 

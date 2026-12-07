@@ -51,6 +51,63 @@ public class SileroDiagnosticTests
         }
     }
 
+    [Theory]
+    [InlineData(0.19f, 0.95f, 0.1021f, false)]
+    [InlineData(0.28f, 0.75f, 0.0122f, false)]
+    [InlineData(0.33f, 0.98f, 0.0135f, true)]
+    [InlineData(0.32f, 2.00f, 0.0015f, false)]
+    [InlineData(0.55f, 0.45f, 0.0015f, true)]
+    public void SpeechRegionQualityFilter_RejectsMusicCandidatesWithoutDroppingStrongShortSpeech(
+        float probability,
+        double durationSeconds,
+        float rms,
+        bool expected)
+    {
+        var region = new SpeechRegion(
+            TimeSpan.Zero,
+            TimeSpan.FromSeconds(durationSeconds),
+            0,
+            (int)(durationSeconds * 16000),
+            probability);
+
+        Assert.Equal(expected, SpeechRegionQualityFilter.ShouldTranscribe(region, rms));
+    }
+
+    [Fact]
+    public void SpeechRegionQualityFilter_UsesUnpaddedDurationForShortMusicCandidates()
+    {
+        var shortMusic = new SpeechRegion(
+            TimeSpan.Zero,
+            TimeSpan.FromSeconds(1.352),
+            0,
+            16000,
+            0.28f);
+        var spokenPhrase = new SpeechRegion(
+            TimeSpan.Zero,
+            TimeSpan.FromSeconds(1.58),
+            0,
+            16000,
+            0.33f);
+        var padding = TimeSpan.FromMilliseconds(500);
+
+        Assert.False(SpeechRegionQualityFilter.ShouldTranscribe(shortMusic, 0.0096f, padding));
+        Assert.True(SpeechRegionQualityFilter.ShouldTranscribe(spokenPhrase, 0.0135f, padding));
+    }
+
+    [Fact]
+    public void OfflineVad_DoesNotDetectCompletelySilentAudio()
+    {
+        var modelPath = SileroVoiceActivityDetector.ResolveModelPath(null, "silero_vad_16k_sequence.onnx");
+        if (!File.Exists(modelPath))
+        {
+            _output.WriteLine("Modelo Silero sequence no encontrado. Prueba omitida limpiamente.");
+            return;
+        }
+
+        using var vad = new SileroVoiceActivityDetector();
+        Assert.Empty(vad.DetectSpeechRegions(new float[16000 * 3]));
+    }
+
     private static byte[] GenerateSine(int durationMs, int frequency, short amplitude)
     {
         int sampleRate = 16000;

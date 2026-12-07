@@ -34,12 +34,12 @@ Esta guía recopila las dudas más comunes y las soluciones a problemas técnico
 
 ### El uso de CPU es elevado durante la reunión
 1. **Utiliza el modelo ligero de tiempo real**:
-   - Ve a *Configuración > Modelos* y asegúrate de utilizar **Qwen3-ASR 0.6B INT8**.
+   - En *Ajustes › Transcripción › Modelo en vivo* (o al preparar la reunión) elige **Parakeet TDT v3**, **Qwen3-ASR 0.6B** o **Whisper Base**.
    - El modelo `1.7B` ofrece mayor precisión técnica pero requiere una CPU de gama alta.
 2. **Desactiva o ajusta el resumen local**:
    - Si tu equipo tiene 4 núcleos o menos, el resumen en vivo local (`llama.cpp`) puede competir por ciclos de reloj. Puedes pausarlo o aumentar el intervalo de actualización desde la configuración.
 3. **Modelo de post-procesado**:
-   - Para la fase final tras detener la reunión, utiliza **Whisper Small** o **Whisper Base** en lugar de *Medium* o *Large-v3 Turbo*.
+   - Para la fase final tras detener la reunión, elige en *Modelo final* **Rápida (Qwen3 0.6B)**, **Whisper Small** o **Whisper Base** en lugar de *Medium* o *Large-v3 Turbo*.
 
 ---
 

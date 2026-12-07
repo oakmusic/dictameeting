@@ -41,6 +41,11 @@ public interface IAudioPlayerService : IDisposable
     bool IsMuted { get; set; }
 
     /// <summary>
+    /// Velocidad de reproducción (1.0 = normal). Admite de 0.5 a 3.0.
+    /// </summary>
+    double PlaybackRate { get; set; }
+
+    /// <summary>
     /// Carga un archivo de audio local para su reproducción.
     /// </summary>
     /// <param name="audioFilePath">Ruta al archivo de audio.</param>

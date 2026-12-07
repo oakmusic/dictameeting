@@ -19,7 +19,18 @@ public class WhisperTranscriptionService : ITranscriptionService
     private readonly IModelManager _modelManager;
     private readonly IVocabularyService? _vocabularyService;
     private readonly ILogger<WhisperTranscriptionService>? _logger;
+    private readonly IVoiceActivityDetector _vad;
+    private readonly bool _ownsVad;
     private readonly object _factoryLock = new();
+    private const float NoSpeechThreshold = 0.6f;
+    internal const float WhisperTemperatureIncrement = 0.2f;
+    internal const float WhisperEntropyThreshold = 2.4f;
+    internal const float WhisperLogProbThreshold = -1.0f;
+    private static readonly HashSet<string> SoundEventAnnotations = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "[music]", "[música]", "[silence]", "[silencio]", "[applause]", "[aplausos]",
+        "[laughter]", "[risas]", "[noise]", "[ruido]"
+    };
 
     private WhisperFactory? _factory;
     private WhisperProcessor? _processor;
@@ -64,11 +75,14 @@ public class WhisperTranscriptionService : ITranscriptionService
     public WhisperTranscriptionService(
         IModelManager modelManager,
         IVocabularyService? vocabularyService = null,
-        ILogger<WhisperTranscriptionService>? logger = null)
+        ILogger<WhisperTranscriptionService>? logger = null,
+        IVoiceActivityDetector? vad = null)
     {
         _modelManager = modelManager;
         _vocabularyService = vocabularyService;
         _logger = logger;
+        _vad = vad ?? new SileroVoiceActivityDetector();
+        _ownsVad = vad == null;
 
         if (_vocabularyService != null)
         {
@@ -143,41 +157,55 @@ public class WhisperTranscriptionService : ITranscriptionService
         if (_factory == null) return;
 
         _processor?.Dispose();
+        _processor = CreateProcessor(_factory, _currentLanguage, attachSegmentHandler: true);
+    }
 
+    private WhisperProcessor CreateProcessor(WhisperFactory factory, LanguageMode language, bool attachSegmentHandler)
+    {
         int optimalThreads = Math.Max(1, Math.Min(Environment.ProcessorCount - 2, 8));
-        var builder = _factory.CreateBuilder()
+        // Decodificación voraz (temperatura 0) con reintento a más temperatura solo cuando la ventana sale mal.
+        // Sin ese reintento (antes TemperatureInc = 0) Whisper no tiene forma de salir de un bucle: repetía la
+        // misma palabra o frase 10-20 veces. El umbral de entropía detecta la repetición (texto muy poco
+        // variado) y el de log-probabilidad la decodificación de baja confianza; son los valores de referencia
+        // de Whisper. Solo cuestan tiempo en las ventanas que fallan.
+        var builder = factory.CreateBuilder()
             .WithThreads(optimalThreads)
-            .WithSegmentEventHandler(OnSegmentProcessed);
+            .WithTemperature(0f)
+            .WithTemperatureInc(WhisperTemperatureIncrement)
+            .WithEntropyThreshold(WhisperEntropyThreshold)
+            .WithLogProbThreshold(WhisperLogProbThreshold)
+            .WithNoSpeechThreshold(NoSpeechThreshold)
+            .WithCarryInitialPrompt(false);
 
-        string glossary = _vocabularyService?.FormatWhisperGlossaryPrompt() ?? string.Empty;
-
-        switch (_currentLanguage)
+        switch (language)
         {
             case LanguageMode.Spanish:
-                string promptEs = string.IsNullOrWhiteSpace(glossary)
-                    ? "Transcripción de reunión en español de España, castellano peninsular."
-                    : $"Transcripción de reunión en español de España, castellano peninsular. {glossary}";
-                builder.WithLanguage("es")
-                       .WithPrompt(promptEs);
+                builder.WithLanguage("es");
                 break;
             case LanguageMode.English:
-                string promptEn = string.IsNullOrWhiteSpace(glossary)
-                    ? "Meeting transcription in English."
-                    : $"Meeting transcription in English. {glossary}";
-                builder.WithLanguage("en")
-                       .WithPrompt(promptEn);
+                builder.WithLanguage("en");
                 break;
             default:
                 builder.WithLanguage("auto");
-                if (!string.IsNullOrWhiteSpace(glossary))
-                {
-                    builder.WithPrompt(glossary);
-                }
                 break;
         }
 
-        _processor = builder.Build();
+        string glossary = _vocabularyService?.FormatWhisperGlossaryPrompt() ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(glossary))
+        {
+            builder.WithPrompt(glossary);
+        }
+
+        if (attachSegmentHandler)
+        {
+            builder.WithSegmentEventHandler(OnSegmentProcessed);
+        }
+
+        return builder.Build();
     }
+
+    private static bool IsSoundEventAnnotation(string text) =>
+        SoundEventAnnotations.Contains(text.Trim());
 
     private void OnSegmentProcessed(SegmentData segmentData)
     {
@@ -228,7 +256,7 @@ public class WhisperTranscriptionService : ITranscriptionService
                 cancellationToken.ThrowIfCancellationRequested();
 
                 WhisperFactory? tempFactory = null;
-                WhisperProcessor processor;
+                WhisperFactory activeFactory;
 
                 lock (_factoryLock)
                 {
@@ -238,77 +266,161 @@ public class WhisperTranscriptionService : ITranscriptionService
                         tempFactory = WhisperFactory.FromPath(modelPath);
                     }
 
-                    WhisperFactory activeFactory = useExistingFactory ? _factory! : tempFactory!;
-                    int optimalThreads = Math.Max(1, Math.Min(Environment.ProcessorCount - 2, 8));
-                    var builder = activeFactory.CreateBuilder()
-                        .WithThreads(optimalThreads);
-
-                    string fileGlossary = _vocabularyService?.FormatWhisperGlossaryPrompt() ?? string.Empty;
-                    switch (language)
-                    {
-                        case LanguageMode.Spanish:
-                            string promptEs = string.IsNullOrWhiteSpace(fileGlossary)
-                                ? "Transcripción de reunión en español de España, castellano peninsular."
-                                : $"Transcripción de reunión en español de España, castellano peninsular. {fileGlossary}";
-                            builder.WithLanguage("es")
-                                   .WithPrompt(promptEs);
-                            break;
-                        case LanguageMode.English:
-                            string promptEn = string.IsNullOrWhiteSpace(fileGlossary)
-                                ? "Meeting transcription in English."
-                                : $"Meeting transcription in English. {fileGlossary}";
-                            builder.WithLanguage("en")
-                                   .WithPrompt(promptEn);
-                            break;
-                        default:
-                            builder.WithLanguage("auto");
-                            if (!string.IsNullOrWhiteSpace(fileGlossary))
-                            {
-                                builder.WithPrompt(fileGlossary);
-                            }
-                            break;
-                    }
-
-                    processor = builder.Build();
+                    activeFactory = useExistingFactory ? _factory! : tempFactory!;
                     _activeOperations++;
                 }
 
                 try
                 {
-                    using (processor)
-                    using (var fileStream = File.OpenRead(tempWavPath))
-                    {
-                        long totalBytes = fileStream.Length;
-                        if (totalBytes <= 0) totalBytes = 1;
+                    IReadOnlyList<string> officialVocabulary = _vocabularyService?.GetOfficialWords() ?? Array.Empty<string>();
+                    var speechPadding = TimeSpan.FromMilliseconds(200);
+                    var vadProgress = new Progress<double>(p => progress?.Report(p * 0.05));
+                    var regions = await _vad.DetectSpeechRegionsAsync(
+                        tempWavPath,
+                        new SileroOfflineVadConfig
+                        {
+                            MinSpeechDuration = TimeSpan.FromMilliseconds(250),
+                            SpeechPadDuration = speechPadding
+                        },
+                        vadProgress,
+                        cancellationToken).ConfigureAwait(false);
 
-                        await foreach (var segmentData in processor.ProcessAsync(fileStream, cancellationToken))
+                    _logger?.LogInformation(
+                        "Silero VAD para Whisper detectó {RegionCount} región(es) de voz.",
+                        regions.Count);
+
+                    using var waveReader = new WaveFileReader(tempWavPath);
+                    long totalWavSamples = waveReader.SampleCount;
+                    for (int regionIndex = 0; regionIndex < regions.Count; regionIndex++)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var region = regions[regionIndex];
+                        _logger?.LogDebug(
+                            "Región VAD de Whisper {Index}: {Start:F2}s–{End:F2}s (probabilidad media {Probability:F2}).",
+                            regionIndex + 1,
+                            region.StartTime.TotalSeconds,
+                            region.EndTime.TotalSeconds,
+                            region.AverageProbability);
+
+                        int startSample = Math.Clamp(region.StartSample, 0, (int)Math.Min(totalWavSamples, int.MaxValue));
+                        int endSample = Math.Clamp(region.EndSample, startSample, (int)Math.Min(totalWavSamples, int.MaxValue));
+                        int sampleCount = endSample - startSample;
+                        if (sampleCount <= 0)
+                        {
+                            continue;
+                        }
+
+                        waveReader.Position = (long)startSample * 2;
+                        var regionPcm = new byte[sampleCount * 2];
+                        int bytesRead = 0;
+                        while (bytesRead < regionPcm.Length)
+                        {
+                            int read = waveReader.Read(regionPcm, bytesRead, regionPcm.Length - bytesRead);
+                            if (read <= 0) break;
+                            bytesRead += read;
+                        }
+
+                        if (bytesRead < 2)
+                        {
+                            continue;
+                        }
+
+                        int samplesRead = bytesRead / 2;
+                        double regionEnergy = 0;
+                        for (int i = 0; i < samplesRead; i++)
+                        {
+                            float sample = BitConverter.ToInt16(regionPcm, i * 2) / 32768f;
+                            regionEnergy += sample * sample;
+                        }
+                        float regionRms = (float)Math.Sqrt(regionEnergy / samplesRead);
+                        if (!SpeechRegionQualityFilter.ShouldTranscribe(region, regionRms, speechPadding))
+                        {
+                            _logger?.LogDebug(
+                                "Región VAD de Whisper descartada ({Start}–{End}, duración {Duration:F0}ms, p={Probability:F2}, RMS={Rms:F4}).",
+                                region.StartTime,
+                                region.EndTime,
+                                region.Duration.TotalMilliseconds,
+                                region.AverageProbability,
+                                regionRms);
+                            progress?.Report(0.05 + (0.95 * ((double)(regionIndex + 1) / Math.Max(1, regions.Count))));
+                            continue;
+                        }
+
+                        using var regionStream = new MemoryStream(bytesRead + 44);
+                        using (var writer = new WaveFileWriter(regionStream, new WaveFormat(16000, 16, 1)))
+                        {
+                            writer.Write(regionPcm, 0, bytesRead);
+                        }
+                        regionStream.Position = 0;
+
+                        using var processor = CreateProcessor(activeFactory, language, attachSegmentHandler: false);
+                        await foreach (var segmentData in processor.ProcessAsync(regionStream, cancellationToken))
                         {
                             cancellationToken.ThrowIfCancellationRequested();
+                            _logger?.LogDebug(
+                                "Whisper segmento {Start}–{End}: p_speech={SpeechProbability:F3}, p_no_speech={NoSpeechProbability:F3}.",
+                                region.StartTime + segmentData.Start,
+                                region.StartTime + segmentData.End,
+                                segmentData.Probability,
+                                segmentData.NoSpeechProbability);
+                            if (segmentData.NoSpeechProbability >= NoSpeechThreshold)
+                            {
+                                _logger?.LogDebug(
+                                    "Segmento Whisper descartado por probabilidad de ausencia de voz {Probability:F2} ({Start}–{End}).",
+                                    segmentData.NoSpeechProbability,
+                                    segmentData.Start,
+                                    segmentData.End);
+                                continue;
+                            }
 
                             var text = segmentData.Text?.Trim() ?? string.Empty;
-                            if (!string.IsNullOrWhiteSpace(text))
+                            if (string.IsNullOrWhiteSpace(text) || IsSoundEventAnnotation(text))
                             {
-                                if (_vocabularyService != null)
+                                continue;
+                            }
+
+                            // El glosario va en el prompt de Whisper: si el segmento es solo una lista de
+                            // términos del glosario sin habla alrededor, lo ha «leído» del prompt, no del audio
+                            if (officialVocabulary.Count > 0)
+                            {
+                                var words = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+                                    .Select(w => w.Trim(',', '.', ';', ':', '!', '?', '¿', '¡', '"', '(', ')'))
+                                    .Where(w => w.Length > 0)
+                                    .ToList();
+                                var echo = AsrAnomalyDetector.CheckVocabularyEchoing(words, officialVocabulary);
+                                if (echo.IsAnomalous)
                                 {
-                                    text = _vocabularyService.ReplaceAliases(text);
+                                    _logger?.LogWarning(
+                                        "Segmento Whisper descartado ({Start}–{End}): {Reason} Texto: '{Text}'.",
+                                        region.StartTime + segmentData.Start,
+                                        region.StartTime + segmentData.End,
+                                        echo.Reason,
+                                        text);
+                                    continue;
                                 }
-
-                                segments.Add(new TranscriptSegment
-                                {
-                                    StartTime = segmentData.Start,
-                                    EndTime = segmentData.End,
-                                    Text = text,
-                                    Confidence = segmentData.Probability,
-                                    IsFinal = true
-                                });
                             }
 
-                            if (fileStream.Position > 0)
+                            if (_vocabularyService != null)
                             {
-                                double p = Math.Min(1.0, (double)fileStream.Position / totalBytes);
-                                progress?.Report(p);
+                                text = _vocabularyService.ReplaceAliases(text);
                             }
+
+                            segments.Add(new TranscriptSegment
+                            {
+                                StartTime = region.StartTime + segmentData.Start,
+                                EndTime = region.StartTime + segmentData.End,
+                                Text = text,
+                                Confidence = segmentData.Probability,
+                                IsFinal = true
+                            });
                         }
+
+                        progress?.Report(0.05 + (0.95 * ((double)(regionIndex + 1) / Math.Max(1, regions.Count))));
+                    }
+
+                    if (regions.Count == 0)
+                    {
+                        progress?.Report(1.0);
                     }
                 }
                 finally
@@ -425,6 +537,11 @@ public class WhisperTranscriptionService : ITranscriptionService
         lock (_factoryLock)
         {
             DisposeProcessorInternal();
+        }
+
+        if (_ownsVad)
+        {
+            _vad.Dispose();
         }
     }
 }
