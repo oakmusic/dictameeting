@@ -15,7 +15,7 @@ using Xunit;
 namespace DictaMeeting.Tests;
 
 /// <summary>
-/// Regresiones de la auditoría de la Fase 1 (doc/dev_doc/AUDITORIA_FASE1.md): F1–F4.
+/// Regresiones de seguridad y persistencia de datos de la Fase 1 (F1–F4).
 /// </summary>
 public class Phase1DataSafetyTests : IDisposable
 {

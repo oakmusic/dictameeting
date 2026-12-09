@@ -51,6 +51,12 @@ public static class HierarchicalActaGenerator
         int totalReasoningTokens = 0;
         var chunkAnalyses = new List<string>();
 
+        // Cada etapa construye su petición; si la anterior agotó los tokens sin escribir, se pide más margen
+        Func<bool, object> PayloadFor(object stageMessages, int outputTokens, bool isExtractionStage) =>
+            tokensExhausted => payloadBuilder != null
+                ? payloadBuilder(modelToUse, stageMessages, tokensExhausted ? outputTokens * 2 : outputTokens, options, isExtractionStage)
+                : BuildPayload(modelToUse, stageMessages, outputTokens, options, isExtractionStage, tokensExhausted);
+
         // Etapa 2: Análisis de cada fragmento
         for (int i = 0; i < chunks.Count; i++)
         {
@@ -70,13 +76,9 @@ public static class HierarchicalActaGenerator
 
             // Para la extracción de fragmentos se utiliza un presupuesto enfocado
             int chunkOutputTokens = 4000;
-            object chunkPayload = payloadBuilder != null
-                ? payloadBuilder(modelToUse, messages, chunkOutputTokens, options, true)
-                : BuildPayload(modelToUse, messages, chunkOutputTokens, options, isExtractionStage: true);
-
             var chunkResponse = await ExecuteWithRetryAsync(
                 sendChatFunc,
-                chunkPayload,
+                PayloadFor(messages, chunkOutputTokens, isExtractionStage: true),
                 maxRetries: 2,
                 logger,
                 stageName: $"Análisis de fragmento #{i + 1}",
@@ -118,13 +120,9 @@ public static class HierarchicalActaGenerator
             };
 
             int synthOutputTokens = 6000;
-            object synthPayload = payloadBuilder != null
-                ? payloadBuilder(modelToUse, synthMessages, synthOutputTokens, options, false)
-                : BuildPayload(modelToUse, synthMessages, synthOutputTokens, options, isExtractionStage: false);
-
             var synthResponse = await ExecuteWithRetryAsync(
                 sendChatFunc,
-                synthPayload,
+                PayloadFor(synthMessages, synthOutputTokens, isExtractionStage: false),
                 maxRetries: 2,
                 logger,
                 stageName: "Síntesis global",
@@ -167,13 +165,9 @@ public static class HierarchicalActaGenerator
         };
 
         int finalMaxTokens = AiTokenBudgetManager.CalculateEffectiveMaxTokens(modelToUse, options, estimatedPromptTokens: 3000);
-        object finalDraftPayload = payloadBuilder != null
-            ? payloadBuilder(modelToUse, finalMessages, finalMaxTokens, options, false)
-            : BuildPayload(modelToUse, finalMessages, finalMaxTokens, options, isExtractionStage: false);
-
         var finalDraftResponse = await ExecuteWithRetryAsync(
             sendChatFunc,
-            finalDraftPayload,
+            PayloadFor(finalMessages, finalMaxTokens, isExtractionStage: false),
             maxRetries: 2,
             logger,
             stageName: "Redacción final",
@@ -213,12 +207,9 @@ public static class HierarchicalActaGenerator
                 new { role = "user", content = contPrompt }
             };
 
-            object contPayload = payloadBuilder != null
-                ? payloadBuilder(modelToUse, contMessages, 4000, options, false)
-                : BuildPayload(modelToUse, contMessages, 4000, options, isExtractionStage: false);
             var contResponse = await ExecuteWithRetryAsync(
                 sendChatFunc,
-                contPayload,
+                PayloadFor(contMessages, 4000, isExtractionStage: false),
                 maxRetries: 1,
                 logger,
                 stageName: "Continuación final",
@@ -270,26 +261,42 @@ public static class HierarchicalActaGenerator
     private static object BuildPayload(
         string model,
         object messages,
-        int maxTokens,
+        int outputTokens,
         ActaGenerationOptions options,
-        bool isExtractionStage)
+        bool isExtractionStage,
+        bool tokensExhausted)
     {
         bool isTempUnsupported = OpenRouterActaService.IsTemperatureUnsupported(model);
 
-        // Reasoning configuration
-        object reasoning = options.ReasoningMaxTokens.HasValue && options.ReasoningMaxTokens.Value > 0
-            ? new
-            {
-                max_tokens = options.ReasoningMaxTokens.Value,
-                exclude = true
-            }
-            : new
-            {
-                effort = !string.IsNullOrWhiteSpace(options.ReasoningEffort)
-                    ? options.ReasoningEffort
-                    : (isExtractionStage ? "medium" : "high"),
-                exclude = true
-            };
+        string effort = string.IsNullOrWhiteSpace(options.ReasoningEffort) ? "high" : options.ReasoningEffort;
+        if (tokensExhausted)
+        {
+            effort = "low";
+        }
+        else if (isExtractionStage && effort is "high" or "xhigh" or "max")
+        {
+            // Extraer hechos de un fragmento no necesita el esfuerzo máximo
+            effort = "medium";
+        }
+
+        // outputTokens es el texto que se quiere recibir; max_tokens debe incluir además el razonamiento
+        object reasoning;
+        int maxTokens;
+        if (options.ReasoningMaxTokens is > 0)
+        {
+            reasoning = new { max_tokens = options.ReasoningMaxTokens.Value, exclude = true };
+            maxTokens = outputTokens + options.ReasoningMaxTokens.Value;
+        }
+        else
+        {
+            reasoning = new { effort, exclude = true };
+            maxTokens = OpenRouterActaService.AddReasoningHeadroom(model, outputTokens, effort);
+        }
+
+        if (tokensExhausted)
+        {
+            maxTokens = OpenRouterActaService.EscalateTokenBudget(model, maxTokens);
+        }
 
         if (isTempUnsupported)
         {
@@ -314,7 +321,7 @@ public static class HierarchicalActaGenerator
 
     private static async Task<AiChatResponse> ExecuteWithRetryAsync(
         Func<object, CancellationToken, Task<AiChatResponse>> sendChatFunc,
-        object payload,
+        Func<bool, object> payloadFactory,
         int maxRetries,
         ILogger? logger,
         string stageName,
@@ -323,6 +330,8 @@ public static class HierarchicalActaGenerator
         int attempt = 0;
         AiChatResponse lastResponse = new() { Success = false, ErrorMessage = "No ejecutado." };
 
+        bool tokensExhausted = false;
+
         while (attempt <= maxRetries)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -330,11 +339,14 @@ public static class HierarchicalActaGenerator
 
             try
             {
-                lastResponse = await sendChatFunc(payload, cancellationToken);
+                lastResponse = await sendChatFunc(payloadFactory(tokensExhausted), cancellationToken);
                 if (lastResponse.Success && !string.IsNullOrWhiteSpace(lastResponse.Content))
                 {
                     return lastResponse;
                 }
+
+                // Repetir la misma petición volvería a agotar los tokens
+                tokensExhausted |= string.Equals(lastResponse.FinishReason, "length", StringComparison.OrdinalIgnoreCase);
 
                 // Si es un error permanente de credenciales o modelo inexistente, no reintentar
                 if (lastResponse.StatusCode is 400 or 401 or 402 or 403 or 404)

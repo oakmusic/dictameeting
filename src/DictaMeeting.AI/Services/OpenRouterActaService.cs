@@ -48,7 +48,8 @@ public class OpenRouterActaService : IAiActaService, IAiActaProvider
 
     private static readonly HttpClient DefaultSharedHttpClient = new()
     {
-        Timeout = TimeSpan.FromSeconds(180)
+        // Un acta exhaustiva con razonamiento puede tardar varios minutos en una sola llamada
+        Timeout = TimeSpan.FromMinutes(10)
     };
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -120,31 +121,17 @@ public class OpenRouterActaService : IAiActaService, IAiActaProvider
         int modelMaxCompletion = GetModelMaxCompletionTokens(model);
         int cappedOutput = Math.Min(baseOutputTokens, modelMaxCompletion);
 
-        // 3. Reserva para modelos de razonamiento (CoT):
-        // En OpenRouter, muchos modelos descuentan tokens de razonamiento de max_tokens.
-        // Si no se añade margen para el razonamiento, la fase de razonamiento puede agotar
-        // los tokens antes de producir texto del acta (causando respuestas vacías o truncadas).
-        int reasoningReservation = 0;
-        if (IsReasoningModel(model) || options.ReasoningMaxTokens.HasValue ||
-            (!string.IsNullOrWhiteSpace(options.ReasoningEffort) && !options.ReasoningEffort.Equals("none", StringComparison.OrdinalIgnoreCase)))
+        // 3. Margen para el razonamiento: en OpenRouter sus tokens se descuentan de max_tokens, así que
+        // sin margen el modelo puede gastarlo todo pensando y no llegar a escribir el acta.
+        int totalDesired;
+        if (options.ReasoningMaxTokens is > 0)
         {
-            if (options.ReasoningMaxTokens.HasValue && options.ReasoningMaxTokens.Value > 0)
-            {
-                reasoningReservation = options.ReasoningMaxTokens.Value;
-            }
-            else
-            {
-                reasoningReservation = options.ReasoningEffort?.ToLowerInvariant() switch
-                {
-                    "low" => 2000,
-                    "medium" => 4000,
-                    "high" => 8000,
-                    _ => 4000
-                };
-            }
+            totalDesired = cappedOutput + options.ReasoningMaxTokens.Value;
         }
-
-        int totalDesired = cappedOutput + reasoningReservation;
+        else
+        {
+            totalDesired = AddReasoningHeadroom(model, cappedOutput, options.ReasoningEffort);
+        }
 
         // 4. Asegurar que prompt + output no supere la ventana de contexto del modelo
         int contextWindow = GetModelContextWindow(model);
@@ -153,9 +140,49 @@ public class OpenRouterActaService : IAiActaService, IAiActaProvider
         return Math.Min(totalDesired, safeContextRemaining);
     }
 
+    /// <summary>Tope de max_tokens que se pide de entrada; OpenRouter exige saldo suficiente para cubrirlo.</summary>
+    private const int MaxRequestTokens = 32000;
+
+    /// <summary>Tope al reintentar una respuesta que se quedó sin tokens antes de escribir nada.</summary>
+    private const int MaxRetryTokens = 64000;
+
+    /// <summary>
+    /// Suma al texto deseado el hueco para el razonamiento. OpenRouter reserva para pensar una fracción de
+    /// max_tokens según el esfuerzo (low 20 %, medium 50 %, high 80 %).
+    /// </summary>
+    public static int AddReasoningHeadroom(string model, int visibleTokens, string? effort)
+    {
+        if (string.IsNullOrWhiteSpace(effort) || effort.Equals("none", StringComparison.OrdinalIgnoreCase))
+        {
+            return visibleTokens;
+        }
+
+        double reasoningShare = effort.ToLowerInvariant() switch
+        {
+            "minimal" or "low" => 0.2,
+            "medium" => 0.5,
+            _ => 0.8
+        };
+
+        int needed = Math.Max(visibleTokens + 4000, (int)(visibleTokens / (1 - reasoningShare)));
+        int ceiling = IsLegacyClaude(model) ? GetModelMaxCompletionTokens(model) : Math.Max(visibleTokens, MaxRequestTokens);
+        return Math.Min(needed, ceiling);
+    }
+
+    /// <summary>Presupuesto del reintento cuando la respuesta anterior agotó los tokens sin texto.</summary>
+    public static int EscalateTokenBudget(string model, int previousTokens)
+    {
+        return IsLegacyClaude(model)
+            ? GetModelMaxCompletionTokens(model)
+            : Math.Max(previousTokens, Math.Min(previousTokens * 2, MaxRetryTokens));
+    }
+
+    private static bool IsLegacyClaude(string model) => model.Contains("claude-3", StringComparison.OrdinalIgnoreCase);
+
     public static int GetModelMaxCompletionTokens(string model)
     {
-        if (model.Contains("claude", StringComparison.OrdinalIgnoreCase)) return 8192;
+        if (IsLegacyClaude(model)) return 8192;
+        if (model.Contains("claude", StringComparison.OrdinalIgnoreCase)) return 64000;
         if (model.Contains("qwen", StringComparison.OrdinalIgnoreCase)) return 16384;
         if (model.Contains("gpt-6", StringComparison.OrdinalIgnoreCase)) return 32768;
         if (model.Contains("o1", StringComparison.OrdinalIgnoreCase) || model.Contains("o3", StringComparison.OrdinalIgnoreCase)) return 32768;
@@ -178,7 +205,8 @@ public class OpenRouterActaService : IAiActaService, IAiActaProvider
 
     public static bool IsTemperatureUnsupported(string model)
     {
-        return model.Equals("openai/gpt-6-luna", StringComparison.OrdinalIgnoreCase) ||
+        return model.StartsWith("anthropic/", StringComparison.OrdinalIgnoreCase) ||
+               model.Equals("openai/gpt-6-luna", StringComparison.OrdinalIgnoreCase) ||
                model.StartsWith("openai/o1", StringComparison.OrdinalIgnoreCase) ||
                model.StartsWith("openai/o3", StringComparison.OrdinalIgnoreCase);
     }
@@ -287,6 +315,24 @@ public class OpenRouterActaService : IAiActaService, IAiActaProvider
             _logger?.LogInformation("Enviando solicitud directa a OpenRouter con modelo '{Model}' y max_tokens={MaxTokens}...", modelToUse, maxOutputTokens);
 
             var chatResponse = await SendChatCompletionPayloadAsync(requestPayload, apiKey, cancellationToken);
+
+            // El razonamiento se comió todo el presupuesto: un reintento con más margen y pensando menos
+            if (!chatResponse.Success && string.Equals(chatResponse.FinishReason, "length", StringComparison.OrdinalIgnoreCase))
+            {
+                maxOutputTokens = EscalateTokenBudget(modelToUse, maxOutputTokens);
+                if (options.ReasoningMaxTokens is not > 0)
+                {
+                    reasoning = new { effort = "low", exclude = true };
+                }
+
+                _logger?.LogWarning("OpenRouter agotó los tokens sin escribir texto. Reintentando con max_tokens={MaxTokens}...", maxOutputTokens);
+                options.Progress?.Report("El modelo agotó el margen pensando. Reintentando con más margen...");
+
+                requestPayload = isTemperatureUnsupported
+                    ? new { model = modelToUse, messages, reasoning, max_tokens = maxOutputTokens }
+                    : new { model = modelToUse, messages, reasoning, max_tokens = maxOutputTokens, temperature = options.Temperature };
+                chatResponse = await SendChatCompletionPayloadAsync(requestPayload, apiKey, cancellationToken);
+            }
 
             if (!chatResponse.Success)
             {

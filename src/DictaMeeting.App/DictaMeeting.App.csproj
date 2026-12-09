@@ -30,10 +30,10 @@
     <Product>DictaMeeting</Product>
     <Title>DictaMeeting — Transcriptor Local de Reuniones</Title>
     <Description>Grabación, transcripción ASR local, diarización de interlocutores y actas ejecutivas con IA para Windows.</Description>
-    <Version>2.0</Version>
-    <AssemblyVersion>2.0.0.0</AssemblyVersion>
-    <FileVersion>2.0.0.0</FileVersion>
-    <InformationalVersion>2.0</InformationalVersion>
+    <Version>2.1</Version>
+    <AssemblyVersion>2.1.0.0</AssemblyVersion>
+    <FileVersion>2.1.0.0</FileVersion>
+    <InformationalVersion>2.1</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <NeutralLanguage>es</NeutralLanguage>
     <Authors>Aritz Villodas</Authors>

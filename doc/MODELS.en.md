@@ -14,7 +14,7 @@ DictaMeeting employs a synergistic suite of local neural models specifically opt
 | **Qwen3-ASR 0.6B** | INT8 `.onnx` | ~600 MB | `org.k2fsa.sherpa.onnx` | LIVE | Real-time speech transcription on CPU (<1.5s latency). |
 | **Qwen3-ASR 1.7B** | INT8 `.onnx` | ~1.6 GB | `org.k2fsa.sherpa.onnx` | LIVE | High-precision live technical speech recognition (16 GB RAM recommended). |
 | **Whisper (Tiny / Base / Small / Medium / Large-v3 Turbo)** | GGML `.bin` | 75 MB – 1.6 GB | `Whisper.net` (C++ AVX2) | FINAL | Offline batch transcription over the consolidated audio recording. |
-| **Parakeet TDT 0.6B v3** (NVIDIA) | INT8 `.onnx` | ~640 MB | `org.k2fsa.sherpa.onnx` | LIVE / FINAL | Very fast CPU transcription, 25 European languages. Transducer: does not loop. Optional. |
+| **Parakeet TDT 0.6B v3** (NVIDIA) | INT8 `.onnx` | ~640 MB | `org.k2fsa.sherpa.onnx` | LIVE / FINAL | Very fast CPU transcription, 25 European languages. Transducer: does not loop. Default for live. |
 | **Cohere Transcribe 2B** | INT8 `.onnx` | ~2.7 GB | `org.k2fsa.sherpa.onnx` | FINAL | Top accuracy in 14 languages; the language comes from the meeting. Optional. |
 | **PyAnnote Community-1** | `.onnx` | ~150 MB | `Microsoft.ML.OnnxRuntime` | FINAL / LIVE | Acoustic segmentation and speaker embedding extraction. |
 | **Qwen 2.5 1.5B Instruct** | GGUF (`Q4_K_M`) | ~986 MB | `LLamaSharp` / `llama.cpp` | LIVE | Running cumulative executive summaries generated every ~35s. |
@@ -38,7 +38,7 @@ DictaMeeting employs a synergistic suite of local neural models specifically opt
   - Robust handling of mixed Spanglish terminology commonly found in technical meetings.
   - Less prone than Whisper to repetition loops. DictaMeeting still forces the meeting language and cleans the output (foreign scripts and repetitions), because with noise it may write in another language.
 - **Model Sizing Recommendation**:
-  - `0.6B INT8`: Standard default choice for modern laptops and quad-core CPUs.
+  - `0.6B INT8`: Light alternative for modern laptops and quad-core CPUs.
   - `1.7B INT8`: Recommended for workstation-class processors (Intel i7/i9 or Ryzen 7/9) with 16+ GB RAM.
 
 ### 2.3 Whisper (Final Offline Batch Processing)
@@ -51,8 +51,8 @@ DictaMeeting employs a synergistic suite of local neural models specifically opt
   - `Large-v3 Turbo` (~1.6 GB): State-of-the-art transcription fidelity.
 - **Hardware Optimization**: Built with native SIMD instructions (AVX, AVX2, FMA).
 
-### 2.3b Parakeet TDT 0.6B v3 and Cohere Transcribe (optional)
-- **Parakeet TDT 0.6B v3** (NVIDIA, CC-BY-4.0): 25-language European transducer (Spanish included, Basque not) with punctuation and casing. Fastest on CPU and, not being an autoregressive language model, it does not invent looping phrases. When installed and no other is chosen, it is used for live transcription.
+### 2.3b Parakeet TDT 0.6B v3 and Cohere Transcribe
+- **Parakeet TDT 0.6B v3** (NVIDIA, CC-BY-4.0): 25-language European transducer (Spanish included, Basque not) with punctuation and casing. Fastest on CPU and, not being an autoregressive language model, it does not invent looping phrases. It is the default live model; the default for the final transcription is Qwen3-ASR 1.7B.
 
 > **Choosing the models.** *Settings › Transcription* has two dropdowns: **Live model** (light models only: Parakeet, Qwen3 0.6B and the downloaded Whisper Tiny, Base and Small) and **Final model** (any model, from most to least accurate). They are the defaults for every new meeting; when preparing a meeting you can change them for that meeting only. If the chosen model is not downloaded, the fastest (live) or best (final) installed model is used and you are told.
 - **Cohere Transcribe 03-2026** (Cohere, Apache 2.0, 2B parameters): top open model on the multilingual Open ASR Leaderboard at release. It needs an explicit language: DictaMeeting passes the meeting language (Spanish in automatic mode). It is the heaviest (~2.7 GB on disk) and slower than Qwen3 1.7B on CPU.

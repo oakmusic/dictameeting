@@ -45,7 +45,7 @@ public static class HardwareDetector
         string gpuName = "CPU / Gráficos integrados";
         double? vramGb = null;
 
-        // 1. Recomendación en vivo (streaming): Qwen3 0.6B como modelo predeterminado por su fluidez, baja latencia y jerga técnica
+        // 1. Recomendación en vivo (streaming): Parakeet TDT v3, el más rápido en CPU
         ModelSize liveRecommended;
         if (totalRamGb < 4.0)
         {
@@ -53,7 +53,7 @@ public static class HardwareDetector
         }
         else
         {
-            liveRecommended = ModelSize.Qwen3_06B;
+            liveRecommended = ModelSize.ParakeetTdtV3;
         }
 
         // 2. Recomendación final (batch / consolidación): Qwen3 1.7B por defecto para máxima fidelidad y robustez fonética

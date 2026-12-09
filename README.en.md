@@ -43,8 +43,8 @@ Optionally, it generates structured executive meeting minutes with Artificial In
   - System audio via loopback (*WASAPI Loopback Capture*) for remote participants in Teams, Zoom, Slack, or Meet.
   - Real-time VU peak meters and independent device selectors.
 - **Two-Phase Transcription Pipeline**:
-  - **LIVE Phase (Real-Time)**: Silero VAD v5 + Qwen3-ASR (0.6B INT8 ONNX via sherpa-onnx) with automatic punctuation restoration for lag-free reading.
-  - **FINAL Phase (High-Fidelity)**: Full offline reprocessing with Whisper (GGML Tiny, Base, Small, Medium, Large-v3 Turbo) and acoustic diarization with PyAnnote Community-1 for precise speaker turns.
+  - **LIVE Phase (Real-Time)**: Silero VAD v5 + Parakeet TDT 0.6B v3 by default (INT8 ONNX via sherpa-onnx; Qwen3-ASR 0.6B or Whisper also available) with automatic punctuation restoration for lag-free reading.
+  - **FINAL Phase (High-Fidelity)**: Full offline reprocessing with Qwen3-ASR 1.7B by default (or Cohere Transcribe, Parakeet or Whisper) and acoustic diarization with PyAnnote Community-1 for precise speaker turns.
 - **Interactive Audio-Text Synchronization**:
   - Integrated audio player that highlights the exact spoken phrase being heard and lets you seek to any point in the recording by clicking on the transcript.
 - **Executive Summaries & Meeting Minutes**:

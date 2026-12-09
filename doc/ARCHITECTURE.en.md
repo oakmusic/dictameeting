@@ -187,7 +187,7 @@ DictaMeeting operates completely offline during meetings using local AI models. 
   - Resilient asynchronous downloads with percentage progress, ETA, and cancellation support (`CancellationToken`).
 - **`FirstRunModelsOnboardingWindow` (Onboarding Wizard)**:
   - On the very first launch, if no models are detected, a clean onboarding window welcomes the user.
-  - Offers a one-click download for baseline models (Silero VAD + Qwen3-ASR 0.6B for low-latency live transcription and lightweight diarization).
+  - Offers a one-click download for baseline models (Parakeet TDT v3 for live transcription, Qwen3-ASR 1.7B for the final pass and the live summary model).
   - Users can skip the wizard and configure models manually at any time in the Settings view.
 
 ---
@@ -198,7 +198,7 @@ DictaMeeting employs a complementary two-phase hybrid pipeline:
 
 ### Phase 1: Live Flow (Real-Time)
 1. **Capture & VAD**: Audio acquired via WASAPI (microphone and/or loopback) is buffered and filtered in real time with **Silero VAD v5** to isolate clean speech segments.
-2. **Continuous ASR**: Speech chunks stream to the selected engine (**Qwen3-ASR 0.6B/1.7B** or Whisper) producing interim transcripts with sub-2-second latency.
+2. **Continuous ASR**: Speech chunks stream to the selected engine (**Parakeet TDT v3** by default; Qwen3-ASR or Whisper also available) producing interim transcripts with sub-2-second latency.
 3. **Interim Diarization**: Rapid acoustic clustering assigns provisional speaker tags (`SPEAKER_00`, etc.) with instant UI display.
 4. **Decoupled Live Summary**: The embedded `llama.cpp` service analyzes rolling transcript windows and updates a running summary card without impacting audio capture threads.
 

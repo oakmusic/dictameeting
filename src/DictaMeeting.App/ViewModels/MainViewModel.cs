@@ -1170,18 +1170,16 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private ModelSize? _meetingFinalModel;
 
-    private ModelSize? _recommendedFinalModel;
-
     /// <summary>Modelo con el que se está transcribiendo en vivo la reunión en curso.</summary>
     private ModelSize? _activeLiveModel;
 
-    /// <summary>El modelo final que se aplica: el elegido o, mientras no haya elegido, el que recomienda el equipo.</summary>
+    /// <summary>El modelo final que se aplica: el elegido o, mientras no haya elegido, el predeterminado de la aplicación.</summary>
     public ModelSize EffectiveFinalModel =>
-        FinalTranscriptionModel ?? _recommendedFinalModel ?? ModelSize.Qwen3_17B;
+        FinalTranscriptionModel ?? TranscriptionQualityPolicy.DefaultFinalModel;
 
-    /// <summary>El modelo en vivo predeterminado: el elegido o, si no, el más rápido de los instalados.</summary>
+    /// <summary>El modelo en vivo que se aplica: el elegido o, mientras no haya elegido, el predeterminado de la aplicación.</summary>
     public ModelSize EffectiveLiveModel =>
-        LiveTranscriptionModel ?? TranscriptionQualityPolicy.ResolveLive(SafeInstalledModelSizes()) ?? ModelSize.Qwen3_06B;
+        LiveTranscriptionModel ?? TranscriptionQualityPolicy.DefaultLiveModel;
 
     /// <summary>Modelo en vivo de la reunión que se prepara: el suyo o el predeterminado.</summary>
     public ModelSize EffectiveMeetingLiveModel => MeetingLiveModel ?? EffectiveLiveModel;
@@ -1359,21 +1357,6 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(EffectiveMeetingLiveModel));
     }
 
-    public async Task EnsureRecommendedQualityAsync()
-    {
-        if (_recommendedFinalModel.HasValue) return;
-        try
-        {
-            var hw = await _modelManager.DetectHardwareAsync();
-            _recommendedFinalModel = hw.RecommendedFinalModel;
-            RefreshQualityBindings();
-        }
-        catch (Exception ex)
-        {
-            _logger?.LogDebug(ex, "No se pudo detectar el modelo recomendado para el equipo.");
-        }
-    }
-
     /// <summary>
     /// La regla única de modelos para el procesamiento final (grabar, importar y reprocesar):
     /// elegido, si no recomendado, si no el mejor instalado, si no ninguno.
@@ -1381,7 +1364,7 @@ public partial class MainViewModel : ObservableObject
     private async Task<ModelResolution> ResolveFinalModelAsync(ModelSize? modelOverride = null)
     {
         var hw = await _modelManager.DetectHardwareAsync();
-        var chosen = modelOverride ?? FinalTranscriptionModel ?? hw.RecommendedFinalModel;
+        var chosen = modelOverride ?? EffectiveFinalModel;
         return TranscriptionQualityPolicy.ResolveFinal(chosen, hw.RecommendedFinalModel, GetInstalledModelSizes());
     }
 
@@ -1436,7 +1419,6 @@ public partial class MainViewModel : ObservableObject
         ImportModel = EffectiveFinalModel;
         RefreshImportEstimates();
         IsImportAudioModalOpen = true;
-        InitializeImportQualityAsync().SafeFireAndForget(_logger, "Import_InitQuality");
     }
 
     [RelayCommand]
@@ -1444,18 +1426,6 @@ public partial class MainViewModel : ObservableObject
     {
         IsImportAudioModalOpen = false;
         ResetImportAudioState();
-    }
-
-    /// <summary>Si el usuario no ha elegido modelo, se preselecciona el que recomienda el equipo.</summary>
-    private async Task InitializeImportQualityAsync()
-    {
-        if (FinalTranscriptionModel.HasValue) return;
-
-        await EnsureRecommendedQualityAsync();
-        if (IsImportAudioModalOpen && !HasSelectedImportAudioFile)
-        {
-            ImportModel = EffectiveFinalModel;
-        }
     }
 
     private void ResetImportAudioState(bool clearError = true)
@@ -1928,7 +1898,7 @@ public partial class MainViewModel : ObservableObject
         get
         {
             var version = typeof(MainViewModel).Assembly.GetName().Version;
-            return version == null ? "2.0" : $"{version.Major}.{version.Minor}";
+            return version == null ? "2.1" : $"{version.Major}.{version.Minor}";
         }
     }
 
@@ -3320,11 +3290,11 @@ public partial class MainViewModel : ObservableObject
     public void RefreshFirstRunModelsStatus()
     {
         var available = _modelManager.GetAvailableModels();
-        var qwen06Info = available.FirstOrDefault(m => m.Size == ModelSize.Qwen3_06B);
+        var liveInfo = available.FirstOrDefault(m => m.Size == TranscriptionQualityPolicy.DefaultLiveModel);
         var qwen17Info = available.FirstOrDefault(m => m.Size == ModelSize.Qwen3_17B);
 
         bool summaryDownloaded = _liveSummaryModelManager.IsModelDownloaded();
-        bool qwen06Downloaded = qwen06Info?.IsDownloaded ?? false;
+        bool liveDownloaded = liveInfo?.IsDownloaded ?? false;
         bool qwen17Downloaded = qwen17Info?.IsDownloaded ?? false;
 
         var downloadedAsr = available.Where(m => m.IsDownloaded).ToList();
@@ -3363,17 +3333,18 @@ public partial class MainViewModel : ObservableObject
                 StatusText = summaryDownloaded ? "✓ Disponible" : "↓ Pendiente"
             });
 
-            // 2. Qwen3-ASR 0.6B (Transcripción en vivo)
+            // 2. Parakeet TDT v3 (Transcripción en vivo)
+            var liveBytes = liveInfo?.FileSizeBytes ?? SherpaOfflineModelLayout.Parakeet.InstalledSizeBytes;
             FirstRunModels.Add(new FirstRunModelItemViewModel
             {
-                Id = "asr_06b",
-                ModelSize = ModelSize.Qwen3_06B,
-                Name = qwen06Info?.Name ?? "Qwen3-ASR 0.6B",
+                Id = "asr_live",
+                ModelSize = TranscriptionQualityPolicy.DefaultLiveModel,
+                Name = liveInfo?.Name ?? "Parakeet TDT 0.6B v3",
                 Role = "Transcripción en vivo",
-                SizeBytes = qwen06Info?.FileSizeBytes ?? (950L * 1024 * 1024),
-                FormattedSize = FormatBytes(qwen06Info?.FileSizeBytes ?? (950L * 1024 * 1024), includeTilde: true),
-                IsDownloaded = qwen06Downloaded,
-                StatusText = qwen06Downloaded ? "✓ Disponible" : "↓ Pendiente"
+                SizeBytes = liveBytes,
+                FormattedSize = FormatBytes(liveBytes, includeTilde: true),
+                IsDownloaded = liveDownloaded,
+                StatusText = liveDownloaded ? "✓ Disponible" : "↓ Pendiente"
             });
 
             // 3. Qwen3-ASR 1.7B (Transcripción final)
@@ -3401,13 +3372,13 @@ public partial class MainViewModel : ObservableObject
                 }
             }
 
-            var item1 = FirstRunModels.FirstOrDefault(m => m.Id == "asr_06b");
+            var item1 = FirstRunModels.FirstOrDefault(m => m.Id == "asr_live");
             if (item1 != null)
             {
-                item1.IsDownloaded = qwen06Downloaded;
+                item1.IsDownloaded = liveDownloaded;
                 if (!item1.IsDownloading)
                 {
-                    item1.StatusText = qwen06Downloaded ? "✓ Disponible" : "↓ Pendiente";
+                    item1.StatusText = liveDownloaded ? "✓ Disponible" : "↓ Pendiente";
                 }
             }
 
@@ -4391,7 +4362,6 @@ public partial class MainViewModel : ObservableObject
         _reprocessAudioDuration = m.Duration > TimeSpan.Zero ? m.Duration : null;
         ReprocessModelPicker.SetOptions(
             BuildFinalModelOptions(SafeInstalledModelSizes(), ReprocessModel, _reprocessAudioDuration), ReprocessModel);
-        EnsureRecommendedQualityAsync().SafeFireAndForget(_logger, "Reprocess_InitQuality");
 
         IsReprocessModalOpen = true;
     }
@@ -4747,10 +4717,16 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Reunión cuya carpeta abre «Carpeta Reunión»: la del diálogo de acta si está abierto y, si no, la abierta
+    /// en la página. Nunca la fila seleccionada en la lista, que al arrancar es siempre la primera.
+    /// </summary>
+    public Meeting? MeetingForFolder => _actaTargetMeeting ?? _meetingService.CurrentMeeting;
+
     [RelayCommand]
     private void OpenMeetingFolder()
     {
-        var meeting = _actaTargetMeeting ?? _meetingService.CurrentMeeting ?? SelectedHistoricalMeeting?.Meeting;
+        var meeting = MeetingForFolder;
         if (meeting != null)
         {
             var dir = _repository.GetMeetingDirectoryPath(meeting);
@@ -4908,6 +4884,13 @@ public partial class MainViewModel : ObservableObject
     private void CloseActaDialog()
     {
         IsActaModalOpen = false;
+    }
+
+    // El objetivo del diálogo deja de valer al cerrarlo (por cualquier vía): si se conservara, la pestaña Acta
+    // y «Carpeta Reunión» seguirían apuntando a esa reunión después de abrir o grabar otra.
+    partial void OnIsActaModalOpenChanged(bool value)
+    {
+        if (!value) _actaTargetMeeting = null;
     }
 
     partial void OnSelectedActaVersionChanged(ActaVersionItemViewModel? oldValue, ActaVersionItemViewModel? newValue)
@@ -5520,11 +5503,16 @@ public partial class MainViewModel : ObservableObject
                 // Guardar reunión actualizada (incluyendo historial en subcarpeta actas/)
                 await _repository.SaveMeetingAsync(meeting);
 
-                UpdateAvailableActaVersions(meeting, newVersion.Id);
-                IsActaEditMode = false;
-                HasUnsavedActaChanges = false;
-                HasGeneratedActa = true;
-                WorkspaceRightTab = 1; // switch workspace right pane to Acta view
+                // Si mientras se generaba se abrió otra reunión, su pestaña Acta no debe mostrar esta
+                var shownMeeting = _actaTargetMeeting ?? _meetingService.CurrentMeeting ?? SelectedHistoricalMeeting?.Meeting;
+                if (shownMeeting?.Id == meeting.Id)
+                {
+                    UpdateAvailableActaVersions(meeting, newVersion.Id);
+                    IsActaEditMode = false;
+                    HasUnsavedActaChanges = false;
+                    HasGeneratedActa = true;
+                    WorkspaceRightTab = 1; // switch workspace right pane to Acta view
+                }
 
                 if (SelectedHistoricalMeeting != null && SelectedHistoricalMeeting.Meeting.Id == meeting.Id)
                 {

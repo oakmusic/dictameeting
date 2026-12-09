@@ -459,6 +459,74 @@ public class LongMeetingAndDiagnosticTests
         Assert.True(mockHandler.CapturedRequests.Count > 1, "Debe realizar llamadas a las distintas etapas (análisis, síntesis, redacción).");
     }
 
+    // 9b. El razonamiento se descuenta de max_tokens: hace falta margen y, si se agota, reintentar distinto
+    [Fact]
+    public async Task Scenario09b_ReasoningExhaustsTokens_LongMeeting_RetriesWithMoreRoomAndLessEffort()
+    {
+        var requests = new List<(int MaxTokens, string Effort, bool HasTemperature)>();
+        var mockHandler = new MockHttpMessageHandler
+        {
+            HandlerFunc = req =>
+            {
+                var body = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                using var doc = JsonDocument.Parse(body);
+                requests.Add((
+                    doc.RootElement.GetProperty("max_tokens").GetInt32(),
+                    doc.RootElement.GetProperty("reasoning").GetProperty("effort").GetString()!,
+                    doc.RootElement.TryGetProperty("temperature", out _)));
+
+                // La primera llamada gasta todo pensando y no escribe nada
+                var exhausted = requests.Count == 1;
+                var payload = new
+                {
+                    choices = new[]
+                    {
+                        new
+                        {
+                            message = new { content = exhausted ? "" : "# Acta de la Reunión\n## Resumen\nTexto." },
+                            finish_reason = exhausted ? "length" : "stop"
+                        }
+                    }
+                };
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")
+                });
+            }
+        };
+
+        var meeting = new Meeting
+        {
+            Title = "Comité largo",
+            StartTime = DateTimeOffset.Now,
+            EndTime = DateTimeOffset.Now.AddMinutes(110)
+        };
+        for (int i = 0; i < 36; i++)
+        {
+            meeting.Transcript.Add(new TranscriptSegment
+            {
+                StartTime = TimeSpan.FromMinutes(i * 3),
+                EndTime = TimeSpan.FromMinutes(i * 3 + 2),
+                Text = $"Debate sobre el punto {i} del orden del día."
+            });
+        }
+
+        var service = new OpenRouterActaService(new HttpClient(mockHandler));
+        var result = await service.GenerateActaAsync(meeting, new ActaGenerationOptions
+        {
+            ApiKey = "sk-test",
+            ModelName = "anthropic/claude-haiku-5.5",
+            DetailLevel = ActaDetailLevel.Exhaustiva
+        });
+
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.Equal("medium", requests[0].Effort);
+        Assert.True(requests[0].MaxTokens >= 8000, "La extracción debe dejar margen para razonar además del texto.");
+        Assert.Equal("low", requests[1].Effort);
+        Assert.True(requests[1].MaxTokens > requests[0].MaxTokens);
+        Assert.All(requests, r => Assert.False(r.HasTemperature));
+    }
+
     // 10. Una transcripción cuyo tamaño obligue a dividirse en múltiples fragmentos
     [Fact]
     public void Scenario10_LargeTranscript_SplitsIntoMultipleChunksWithNaturalBoundariesAndOverlap()

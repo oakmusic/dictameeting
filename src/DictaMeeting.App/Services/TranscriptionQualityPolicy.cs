@@ -37,6 +37,12 @@ public sealed record ModelResolution(ModelSize? Model, ModelResolutionKind Kind)
 /// </summary>
 public static class TranscriptionQualityPolicy
 {
+    /// <summary>Modelo en vivo mientras el usuario no elija otro en Ajustes.</summary>
+    public const ModelSize DefaultLiveModel = ModelSize.ParakeetTdtV3;
+
+    /// <summary>Modelo final mientras el usuario no elija otro en Ajustes.</summary>
+    public const ModelSize DefaultFinalModel = ModelSize.Qwen3_17B;
+
     // De mejor a peor calidad, para elegir «el mejor instalado»
     private static readonly ModelSize[] ByQuality =
     {

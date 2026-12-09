@@ -26,11 +26,11 @@ public class HardwareDetectorTests
         // Assert - La recomendación debe ser un modelo soportado
         Assert.True(
             capabilities.RecommendedModel == Transcription.Models.ModelSize.Tiny ||
-            capabilities.RecommendedModel == Transcription.Models.ModelSize.Qwen3_06B);
+            capabilities.RecommendedModel == Transcription.Models.ModelSize.ParakeetTdtV3);
 
         Assert.True(
             capabilities.RecommendedLiveModel == Transcription.Models.ModelSize.Tiny ||
-            capabilities.RecommendedLiveModel == Transcription.Models.ModelSize.Qwen3_06B);
+            capabilities.RecommendedLiveModel == Transcription.Models.ModelSize.ParakeetTdtV3);
 
         Assert.True(
             capabilities.RecommendedFinalModel == Transcription.Models.ModelSize.Tiny ||
@@ -38,14 +38,14 @@ public class HardwareDetectorTests
     }
 
     [Fact]
-    public void Detect_OnStandardMachine_RecommendsQwen3_06B_Live_And_Qwen3_17B_Final_AsDefault()
+    public void Detect_OnStandardMachine_RecommendsParakeet_Live_And_Qwen3_17B_Final_AsDefault()
     {
         var capabilities = HardwareDetector.Detect();
         if (capabilities.TotalRamGb >= 4.0)
         {
-            Assert.Equal(Transcription.Models.ModelSize.Qwen3_06B, capabilities.RecommendedLiveModel);
+            Assert.Equal(Transcription.Models.ModelSize.ParakeetTdtV3, capabilities.RecommendedLiveModel);
             Assert.Equal(Transcription.Models.ModelSize.Qwen3_17B, capabilities.RecommendedFinalModel);
-            Assert.Equal(Transcription.Models.ModelSize.Qwen3_06B, capabilities.RecommendedModel);
+            Assert.Equal(Transcription.Models.ModelSize.ParakeetTdtV3, capabilities.RecommendedModel);
         }
     }
 }

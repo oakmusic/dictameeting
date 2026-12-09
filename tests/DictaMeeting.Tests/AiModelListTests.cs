@@ -318,6 +318,27 @@ public class AiModelListTests
     }
 
     [Fact]
+    public void MeetingFolder_FollowsTheOpenMeeting_AfterUsingTheMinutesDialog()
+    {
+        using var ctx = CreateContext(new UserSettings());
+        var vm = ctx.Vm;
+        var first = new Meeting { Title = "Primera" };
+        var second = new Meeting { Title = "Segunda" };
+
+        ctx.MeetingService.OpenMeeting(first);
+        vm.OpenActaDialogCommand.Execute(null);
+        Assert.Same(first, vm.MeetingForFolder);
+        vm.CloseActaDialogCommand.Execute(null);
+
+        ctx.MeetingService.OpenMeeting(second);
+        Assert.Same(second, vm.MeetingForFolder);
+
+        // Preparando una reunión nueva todavía no hay carpeta propia
+        ctx.MeetingService.Reset();
+        Assert.Null(vm.MeetingForFolder);
+    }
+
+    [Fact]
     public async Task GenerateActa_WithoutModels_AsksToAddOneInSettings()
     {
         using var ctx = CreateContext(new UserSettings

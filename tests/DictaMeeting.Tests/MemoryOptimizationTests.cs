@@ -108,11 +108,16 @@ public class MemoryOptimizationTests
     [Fact]
     public async Task Test_SherpaQwen_TranscribeAudioFile_ZeroAllocPInvoke_ProducesAccurateText()
     {
-        string modelsDir = @"D:\TECNOLOGIA\PROYECTOS\WORK IN PROGRESS\DictaMeeting\DictaMeeting_BACKUP\models";
+        string? modelsDir = Environment.GetEnvironmentVariable("DICTAMEETING_MODELS_DIRECTORY");
+        if (string.IsNullOrWhiteSpace(modelsDir))
+        {
+            return; // Skip when local regression models directory is not configured
+        }
+
         string wavPath = Path.Combine(modelsDir, "qwen3-asr-0.6b-int8", "test_wavs", "es1.wav");
         if (!File.Exists(wavPath))
         {
-            return; // Skip if backup models not present on local machine
+            return; // Skip if test audio is not present on local machine
         }
 
         var modelManager = new ModelManager(modelsDir);

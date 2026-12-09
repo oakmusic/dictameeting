@@ -9,14 +9,14 @@ public class DistributionAndPackagingTests
     [Fact]
     public void AppVersion_IsShownWithTwoNumbers()
     {
-        Assert.Equal("2.0", MainViewModel.AppVersionNumber);
+        Assert.Equal("2.1", MainViewModel.AppVersionNumber);
         Assert.Matches(@"^\d+\.\d+$", MainViewModel.AppVersionNumber);
 
         var informational = typeof(MainViewModel).Assembly
             .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
             .Cast<System.Reflection.AssemblyInformationalVersionAttribute>()
             .Single().InformationalVersion;
-        Assert.Equal("2.0", informational);
+        Assert.Equal("2.1", informational);
     }
 
     [Fact]
@@ -27,7 +27,7 @@ public class DistributionAndPackagingTests
 
         Assert.NotNull(version);
         Assert.Equal(2, version.Major);
-        Assert.Equal(0, version.Minor);
+        Assert.Equal(1, version.Minor);
         Assert.Equal(0, version.Build);
         Assert.Equal(0, version.Revision);
 
@@ -64,7 +64,7 @@ public class DistributionAndPackagingTests
 
         Assert.Contains("[Setup]", content);
         Assert.Contains("#define MyAppName \"DictaMeeting\"", content);
-        Assert.Contains("#define MyAppVersion \"2.0\"", content);
+        Assert.Contains("#define MyAppVersion \"2.1\"", content);
         Assert.Contains("AppName={#MyAppName}", content);
         Assert.Contains("PrivilegesRequired=lowest", content);
         Assert.Contains("[Files]", content);

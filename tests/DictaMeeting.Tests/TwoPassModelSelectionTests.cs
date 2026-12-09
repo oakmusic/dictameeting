@@ -332,10 +332,12 @@ public class TwoPassModelSelectionTests
             offered);
         Assert.True(vm.SettingsLivePicker.Options.Single(o => o.Model == ModelSize.ParakeetTdtV3).IsNotInstalled);
 
-        // Sin elección, el predeterminado es el más rápido instalado
+        // Sin elección: Parakeet en vivo (aunque falte por descargar) y Qwen3 1.7B para el final
         Assert.Null(vm.LiveTranscriptionModel);
-        Assert.Equal(ModelSize.Qwen3_06B, vm.SettingsLivePicker.SelectedModel);
-        Assert.Equal(ModelSize.Qwen3_06B, vm.MeetingLivePicker.SelectedModel);
+        Assert.Equal(ModelSize.ParakeetTdtV3, vm.SettingsLivePicker.SelectedModel);
+        Assert.Equal(ModelSize.ParakeetTdtV3, vm.MeetingLivePicker.SelectedModel);
+        Assert.Equal(ModelSize.Qwen3_17B, vm.SettingsFinalPicker.SelectedModel);
+        Assert.Equal(ModelSize.Qwen3_17B, vm.MeetingFinalPicker.SelectedModel);
     }
 
     [Fact]

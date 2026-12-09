@@ -53,11 +53,11 @@ Bienvenido al **Manual de Usuario de DictaMeeting**, la aplicación nativa para 
 
 DictaMeeting se distribuye en dos modalidades para Windows x64:
 
-- **Instalador Oficial (`DictaMeeting-v2.0-Setup.exe`)**:
+- **Instalador Oficial (`DictaMeeting-v2.1-Setup.exe`)**:
   - No requiere permisos de administrador (se instala en la cuenta del usuario actual).
   - Crea accesos directos en el menú Inicio y en el Escritorio.
   - Proporciona un desinstalador limpio desde *Configuración > Aplicaciones* de Windows.
-- **Paquete Portable (`DictaMeeting-v2.0-win-x64-portable.zip`)**:
+- **Paquete Portable (`DictaMeeting-v2.1-win-x64-portable.zip`)**:
   - No requiere instalación.
   - Descomprime el archivo ZIP en cualquier carpeta o unidad externa y ejecuta `DictaMeeting.exe`.
 
@@ -66,9 +66,10 @@ DictaMeeting se distribuye en dos modalidades para Windows x64:
 La primera vez que abras DictaMeeting, se mostrará el asistente de bienvenida:
 
 1. **Detección Automática de Hardware**: El sistema analiza los núcleos de tu CPU y la memoria RAM para sugerir los modelos ideales.
-2. **Descarga en 1 Clic**: El botón **"Descargar configuración recomendada"** descarga automáticamente:
-   - **Silero VAD v5** (~4 MB): Filtro inteligente de silencios y ruidos.
-   - **Qwen3-ASR 0.6B INT8** (~600 MB): Motor neuronal ultra-rápido para transcripción en vivo en CPU.
+2. **Descarga en 1 Clic**: El botón **"Descargar modelos"** descarga los que falten:
+   - **Parakeet TDT 0.6B v3** (~640 MB): modelo predeterminado para la transcripción en vivo.
+   - **Qwen3-ASR 1.7B** (~2,2 GB): modelo predeterminado para la transcripción final.
+   - **Modelo de resumen en vivo** (Qwen 2.5 1.5B, ~1 GB).
 3. Puedes omitir el asistente si deseas configurar los modelos manualmente más tarde desde la pantalla de Configuración.
 
 ---

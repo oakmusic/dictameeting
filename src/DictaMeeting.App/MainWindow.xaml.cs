@@ -24,7 +24,6 @@ public partial class MainWindow : Window
         {
             // La app arranca en «Reuniones»: cargar la lista nada más abrir
             _viewModel.LoadSavedMeetingsAsync().SafeFireAndForget(null, "MainWindow_InitialHistoryLoad");
-            _viewModel.EnsureRecommendedQualityAsync().SafeFireAndForget(null, "MainWindow_RecommendedQuality");
             await _viewModel.CheckFirstRunExperienceAsync();
         };
     }

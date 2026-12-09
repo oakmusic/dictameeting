@@ -207,8 +207,8 @@ dotnet test
 .\scripts\build-distribution.ps1 -Configuration Release -Runtime win-x64
 ```
 Artifacts are staged cleanly inside `dist/`:
-- `dist/DictaMeeting-v2.0-win-x64-portable.zip`
-- `dist/installer/DictaMeeting-v2.0-Setup.exe`
+- `dist/DictaMeeting-v2.1-win-x64-portable.zip`
+- `dist/installer/DictaMeeting-v2.1-Setup.exe`
 
 > [!NOTE]
 > Since 2.0 the version has two numbers, `MAJOR.MINOR` (2.0, 2.1…): major for big changes, minor for each release. Change it in `DictaMeeting.App.csproj` and `DictaMeeting.Launcher.csproj` (`Version` and `InformationalVersion` with two numbers; `AssemblyVersion` and `FileVersion` ending in `.0.0`, because .NET requires four), in the launcher `app.manifest`, in `installer/DictaMeeting-Setup.iss` and in the `-Version` parameter of `scripts/build-distribution.ps1`.

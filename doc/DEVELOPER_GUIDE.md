@@ -207,8 +207,8 @@ dotnet test
 .\scripts\build-distribution.ps1 -Configuration Release -Runtime win-x64
 ```
 Los artefactos se depositan en el directorio `dist/`:
-- `dist/DictaMeeting-v2.0-win-x64-portable.zip`
-- `dist/installer/DictaMeeting-v2.0-Setup.exe`
+- `dist/DictaMeeting-v2.1-win-x64-portable.zip`
+- `dist/installer/DictaMeeting-v2.1-Setup.exe`
 
 > [!NOTE]
 > Desde la 2.0 la versión tiene dos cifras, `MAYOR.MENOR` (2.0, 2.1…): la mayor sube con cambios grandes y la menor con cada entrega. Se cambia en `DictaMeeting.App.csproj` y `DictaMeeting.Launcher.csproj` (`Version` e `InformationalVersion` con dos cifras; `AssemblyVersion` y `FileVersion` con `.0.0` al final, porque .NET exige cuatro), en `app.manifest` del lanzador, en `installer/DictaMeeting-Setup.iss` y en el parámetro `-Version` de `scripts/build-distribution.ps1`.

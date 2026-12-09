@@ -12,10 +12,10 @@
     <Product>DictaMeeting</Product>
     <Title>DictaMeeting — Transcriptor Local de Reuniones</Title>
     <Description>DictaMeeting — Transcriptor Local de Reuniones</Description>
-    <Version>2.0</Version>
-    <AssemblyVersion>2.0.0.0</AssemblyVersion>
-    <FileVersion>2.0.0.0</FileVersion>
-    <InformationalVersion>2.0</InformationalVersion>
+    <Version>2.1</Version>
+    <AssemblyVersion>2.1.0.0</AssemblyVersion>
+    <FileVersion>2.1.0.0</FileVersion>
+    <InformationalVersion>2.1</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Authors>Aritz Villodas</Authors>
     <Company>Aritz Villodas</Company>

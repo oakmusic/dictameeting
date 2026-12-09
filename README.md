@@ -43,8 +43,8 @@ Opcionalmente, permite generar actas ejecutivas estructuradas con Inteligencia A
   - Audio del sistema vía bucle invertido (*WASAPI Loopback Capture*) para interlocutores remotos en Teams, Zoom, Slack o Meet.
   - Vúmetros de volumen en tiempo real y selector independiente de dispositivos.
 - **Pipeline de Transcripción en Dos Fases**:
-  - **Fase LIVE (Tiempo Real)**: Silero VAD v5 + Qwen3-ASR (0.6B INT8 ONNX vía sherpa-onnx) con restauración automática de puntuación para lectura instantánea sin retardo.
-  - **Fase FINAL (Alta Fidelidad)**: Procesamiento completo con Whisper (GGML Tiny, Base, Small, Medium, Large-v3 Turbo) y diarización acústica con PyAnnote Community-1 para asignación rigurosa de turnos.
+  - **Fase LIVE (Tiempo Real)**: Silero VAD v5 + Parakeet TDT 0.6B v3 por defecto (INT8 ONNX vía sherpa-onnx; también Qwen3-ASR 0.6B o Whisper) con restauración automática de puntuación para lectura instantánea sin retardo.
+  - **Fase FINAL (Alta Fidelidad)**: Procesamiento completo con Qwen3-ASR 1.7B por defecto (o Cohere Transcribe, Parakeet o Whisper) y diarización acústica con PyAnnote Community-1 para asignación rigurosa de turnos.
 - **Sincronización Interactiva Audio-Texto**:
   - Reproductor de audio integrado que resalta la frase exacta que se está escuchando y permite saltar a cualquier punto de la grabación haciendo clic en la transcripción.
 - **Resumen Ejecutivo y Actas de Reunión**:

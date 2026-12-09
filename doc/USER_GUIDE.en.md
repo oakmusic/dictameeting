@@ -53,11 +53,11 @@ Welcome to the **DictaMeeting User Guide**, the native Windows desktop applicati
 
 DictaMeeting is distributed in two editions for Windows x64:
 
-- **Official Setup (`DictaMeeting-v2.0-Setup.exe`)**:
+- **Official Setup (`DictaMeeting-v2.1-Setup.exe`)**:
   - Requires no administrator privileges (installs cleanly into the current user's profile).
   - Creates Start Menu and Desktop shortcuts.
   - Offers a clean uninstaller accessible via Windows *Settings > Apps*.
-- **Portable Package (`DictaMeeting-v2.0-win-x64-portable.zip`)**:
+- **Portable Package (`DictaMeeting-v2.1-win-x64-portable.zip`)**:
   - Zero-install required.
   - Extract the ZIP archive to any directory or portable drive and double-click `DictaMeeting.exe`.
 
@@ -66,9 +66,10 @@ DictaMeeting is distributed in two editions for Windows x64:
 When launching DictaMeeting for the first time, an onboarding window welcomes you:
 
 1. **Automatic Hardware Detection**: The application inspects your CPU cores and physical RAM to recommend the ideal models.
-2. **One-Click Download**: The **"Download Recommended Configuration"** button automatically fetches:
-   - **Silero VAD v5** (~4 MB): Intelligent speech activity detector and silence filter.
-   - **Qwen3-ASR 0.6B INT8** (~600 MB): Ultra-fast CPU neural speech recognition engine.
+2. **One-Click Download**: The download button fetches whatever is missing:
+   - **Parakeet TDT 0.6B v3** (~640 MB): default model for live transcription.
+   - **Qwen3-ASR 1.7B** (~2.2 GB): default model for the final transcription.
+   - **Live summary model** (Qwen 2.5 1.5B, ~1 GB).
 3. You may skip the wizard at any time and configure models manually later from the Settings view.
 
 ---

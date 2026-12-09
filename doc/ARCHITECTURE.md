@@ -187,7 +187,7 @@ DictaMeeting opera sin requerir conexión a internet obligatoria durante las reu
   - Descargas asíncronas con reporte de progreso porcentual, estimación de tiempo y soporte de cancelación (`CancellationToken`).
 - **`FirstRunModelsOnboardingWindow` (Asistente de Primer Inicio)**:
   - En el primer arranque de la aplicación tras la instalación, si no se detectan modelos descargados, se presenta un asistente amigable de bienvenida y configuración de modelos.
-  - Permite descargar con un solo clic el conjunto recomendado (Silero VAD + Qwen3-ASR 0.6B para transcripción en tiempo real y diarización ligera).
+  - Permite descargar con un solo clic el conjunto recomendado (Parakeet TDT v3 para la transcripción en vivo, Qwen3-ASR 1.7B para la final y el modelo de resumen en vivo).
   - El usuario puede omitir el asistente y gestionar los modelos posteriormente desde la pantalla de configuración.
 
 ---
@@ -198,7 +198,7 @@ DictaMeeting implementa un pipeline híbrido en dos fases complementarias:
 
 ### Fase 1: Flujo en Vivo (Live Flow)
 1. **Captura y VAD**: El audio capturado por WASAPI (micrófono y/o loopback de sistema) se bufferiza y analiza en tiempo real con **Silero VAD v5** para detectar segmentos de voz limpia.
-2. **Transcripción Continua**: Los bloques de audio se envían al motor ASR seleccionado (típicamente **Qwen3-ASR 0.6B/1.7B** o Whisper) generando texto provisional con latencia inferior a 1–2 segundos.
+2. **Transcripción Continua**: Los bloques de audio se envían al motor ASR seleccionado (por defecto **Parakeet TDT v3**; también Qwen3-ASR o Whisper) generando texto provisional con latencia inferior a 1–2 segundos.
 3. **Diarización Provisional**: Asignación reactiva de identificadores de hablante (`SPEAKER_00`, etc.) y actualización visual instantánea.
 4. **Resumen en Vivo Desacoplado**: El servicio embebido `llama.cpp` analiza ventanas deslizantes de la transcripción y actualiza periódicamente un resumen conciso sin interferir en la prioridad de la captura de audio.
 

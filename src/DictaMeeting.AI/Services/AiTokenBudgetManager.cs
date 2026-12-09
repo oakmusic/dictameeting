@@ -82,7 +82,8 @@ public static class AiTokenBudgetManager
     {
         if (string.IsNullOrWhiteSpace(model)) return DefaultMaxCompletionTokens;
 
-        if (model.Contains("claude", StringComparison.OrdinalIgnoreCase)) return 8192;
+        if (model.Contains("claude-3", StringComparison.OrdinalIgnoreCase)) return 8192;
+        if (model.Contains("claude", StringComparison.OrdinalIgnoreCase)) return 64000;
         if (model.Contains("qwen", StringComparison.OrdinalIgnoreCase)) return 16384;
         if (model.Contains("gpt-6", StringComparison.OrdinalIgnoreCase)) return 32768;
         if (model.Contains("o1", StringComparison.OrdinalIgnoreCase) || model.Contains("o3", StringComparison.OrdinalIgnoreCase)) return 32768;

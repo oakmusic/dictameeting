@@ -24,7 +24,7 @@ public class FirstRunModelsOnboardingTests
         public string ModelsDirectory { get; private set; } = "C:\\test\\models";
         public void SetModelsDirectory(string path) => ModelsDirectory = path;
 
-        public bool Qwen06Downloaded { get; set; }
+        public bool ParakeetDownloaded { get; set; }
         public bool Qwen17Downloaded { get; set; }
         public bool DiarizationDownloaded { get; set; } = true;
         public bool ThrowOnDownload { get; set; }
@@ -37,8 +37,8 @@ public class FirstRunModelsOnboardingTests
             {
                 CpuLogicalCores = 8,
                 TotalRamGb = 16.0,
-                RecommendedModel = ModelSize.Qwen3_06B,
-                RecommendedLiveModel = ModelSize.Qwen3_06B,
+                RecommendedModel = ModelSize.ParakeetTdtV3,
+                RecommendedLiveModel = ModelSize.ParakeetTdtV3,
                 RecommendedFinalModel = ModelSize.Qwen3_17B
             });
         }
@@ -49,10 +49,10 @@ public class FirstRunModelsOnboardingTests
             {
                 new()
                 {
-                    Size = ModelSize.Qwen3_06B,
-                    Name = "Qwen3-ASR 0.6B",
-                    FileSizeBytes = 950L * 1024 * 1024,
-                    IsDownloaded = Qwen06Downloaded
+                    Size = ModelSize.ParakeetTdtV3,
+                    Name = "Parakeet TDT 0.6B v3",
+                    FileSizeBytes = 671_000_000L,
+                    IsDownloaded = ParakeetDownloaded
                 },
                 new()
                 {
@@ -80,7 +80,7 @@ public class FirstRunModelsOnboardingTests
             await Task.Delay(10, cancellationToken);
             progress?.Report(1.0);
 
-            if (modelSize == ModelSize.Qwen3_06B) Qwen06Downloaded = true;
+            if (modelSize == ModelSize.ParakeetTdtV3) ParakeetDownloaded = true;
             if (modelSize == ModelSize.Qwen3_17B) Qwen17Downloaded = true;
             DownloadedHistory.Add(modelSize);
 
@@ -89,7 +89,7 @@ public class FirstRunModelsOnboardingTests
 
         public bool DeleteModel(ModelSize modelSize)
         {
-            if (modelSize == ModelSize.Qwen3_06B) Qwen06Downloaded = false;
+            if (modelSize == ModelSize.ParakeetTdtV3) ParakeetDownloaded = false;
             if (modelSize == ModelSize.Qwen3_17B) Qwen17Downloaded = false;
             return true;
         }
@@ -147,7 +147,7 @@ public class FirstRunModelsOnboardingTests
     }
 
     private (MainViewModel Vm, UserSettingsService SettingsService, string TempSettingsFile, ConfigurableModelManager ModelMgr, ConfigurableSummaryModelManager SummaryMgr)
-        CreateTestContext(bool seedCompleted = false, bool qwen06 = false, bool qwen17 = false, bool summary = false)
+        CreateTestContext(bool seedCompleted = false, bool parakeet = false, bool qwen17 = false, bool summary = false)
     {
         var tempFile = Path.Combine(Path.GetTempPath(), $"dictameeting_firstrun_test_{Guid.NewGuid():N}.json");
         var settingsService = new UserSettingsService(tempFile);
@@ -158,7 +158,7 @@ public class FirstRunModelsOnboardingTests
 
         var modelMgr = new ConfigurableModelManager
         {
-            Qwen06Downloaded = qwen06,
+            ParakeetDownloaded = parakeet,
             Qwen17Downloaded = qwen17
         };
 
@@ -215,7 +215,7 @@ public class FirstRunModelsOnboardingTests
     public async Task Test1_FreshApp_NoModelsDownloaded_ShowsModal_DownloadsAllThree_ClosesModal()
     {
         var (vm, settingsService, tempFile, modelMgr, summaryMgr) = CreateTestContext(
-            seedCompleted: false, qwen06: false, qwen17: false, summary: false);
+            seedCompleted: false, parakeet: false, qwen17: false, summary: false);
 
         try
         {
@@ -232,7 +232,7 @@ public class FirstRunModelsOnboardingTests
             await vm.StartFirstRunDownloadsAsync();
 
             // Al terminar la descarga:
-            Assert.True(modelMgr.Qwen06Downloaded);
+            Assert.True(modelMgr.ParakeetDownloaded);
             Assert.True(modelMgr.Qwen17Downloaded);
             Assert.True(summaryMgr.IsDownloaded);
             Assert.False(vm.IsFirstRunModelsModalOpen);
@@ -251,9 +251,9 @@ public class FirstRunModelsOnboardingTests
     [Fact]
     public async Task Test2_FreshApp_TwoModelsDownloaded_ShowsModalWithOneMissing()
     {
-        // 0.6B y Resumen ya descargados; falta 1.7B
+        // Parakeet y Resumen ya descargados; falta 1.7B
         var (vm, settingsService, tempFile, modelMgr, summaryMgr) = CreateTestContext(
-            seedCompleted: false, qwen06: true, qwen17: false, summary: true);
+            seedCompleted: false, parakeet: true, qwen17: false, summary: true);
 
         try
         {
@@ -266,8 +266,8 @@ public class FirstRunModelsOnboardingTests
             var item17 = vm.FirstRunModels.First(m => m.Id == "asr_17b");
             Assert.False(item17.IsDownloaded);
 
-            var item06 = vm.FirstRunModels.First(m => m.Id == "asr_06b");
-            Assert.True(item06.IsDownloaded);
+            var itemLive = vm.FirstRunModels.First(m => m.Id == "asr_live");
+            Assert.True(itemLive.IsDownloaded);
 
             var itemSummary = vm.FirstRunModels.First(m => m.Id == "summary_15b");
             Assert.True(itemSummary.IsDownloaded);
@@ -289,7 +289,7 @@ public class FirstRunModelsOnboardingTests
     public async Task Test3_FreshApp_AllThreeModelsAlreadyDownloaded_SilentlyCompletesWithoutShowingModal()
     {
         var (vm, settingsService, tempFile, _, _) = CreateTestContext(
-            seedCompleted: false, qwen06: true, qwen17: true, summary: true);
+            seedCompleted: false, parakeet: true, qwen17: true, summary: true);
 
         try
         {
@@ -313,7 +313,7 @@ public class FirstRunModelsOnboardingTests
     public async Task Test4_FreshApp_UserClicksDismissNow_ClosesModal_MarksCompleted_DoesNotReappear()
     {
         var (vm, settingsService, tempFile, modelMgr, summaryMgr) = CreateTestContext(
-            seedCompleted: false, qwen06: false, qwen17: false, summary: false);
+            seedCompleted: false, parakeet: false, qwen17: false, summary: false);
 
         string? tempFile2 = null;
         try
@@ -326,7 +326,7 @@ public class FirstRunModelsOnboardingTests
 
             Assert.False(vm.IsFirstRunModelsModalOpen);
             Assert.True(vm.FirstRunModelsPromptCompleted);
-            Assert.False(modelMgr.Qwen06Downloaded);
+            Assert.False(modelMgr.ParakeetDownloaded);
             Assert.False(modelMgr.Qwen17Downloaded);
             Assert.False(summaryMgr.IsDownloaded);
 
@@ -336,7 +336,7 @@ public class FirstRunModelsOnboardingTests
 
             // Simular siguiente arranque (nuevo ViewModel con la configuración guardada)
             var (vmNext, _, nextTemp, _, _) = CreateTestContext(
-                seedCompleted: true, qwen06: false, qwen17: false, summary: false);
+                seedCompleted: true, parakeet: false, qwen17: false, summary: false);
             tempFile2 = nextTemp;
 
             await vmNext.CheckFirstRunExperienceAsync();
@@ -354,7 +354,7 @@ public class FirstRunModelsOnboardingTests
     {
         // Onboarding completado previamente, 0.6B y Summary presentes, pero 1.7B eliminado
         var (vm, settingsService, tempFile, modelMgr, _) = CreateTestContext(
-            seedCompleted: true, qwen06: true, qwen17: false, summary: true);
+            seedCompleted: true, parakeet: true, qwen17: false, summary: true);
 
         try
         {
@@ -382,7 +382,7 @@ public class FirstRunModelsOnboardingTests
     public async Task Test6_DownloadFails_ShowsClearError_NotMarkedInstalled_UserCanRetry()
     {
         var (vm, settingsService, tempFile, modelMgr, summaryMgr) = CreateTestContext(
-            seedCompleted: false, qwen06: false, qwen17: false, summary: false);
+            seedCompleted: false, parakeet: false, qwen17: false, summary: false);
 
         try
         {
@@ -409,7 +409,7 @@ public class FirstRunModelsOnboardingTests
 
             Assert.False(vm.FirstRunHasError);
             Assert.True(summaryMgr.IsDownloaded);
-            Assert.True(modelMgr.Qwen06Downloaded);
+            Assert.True(modelMgr.ParakeetDownloaded);
             Assert.True(modelMgr.Qwen17Downloaded);
             Assert.False(vm.IsFirstRunModelsModalOpen);
         }
@@ -423,7 +423,7 @@ public class FirstRunModelsOnboardingTests
     public async Task Test7_UserCancelsDownload_CleanCancellation_DoesNotMarkInstalled()
     {
         var (vm, settingsService, tempFile, modelMgr, summaryMgr) = CreateTestContext(
-            seedCompleted: false, qwen06: false, qwen17: false, summary: false);
+            seedCompleted: false, parakeet: false, qwen17: false, summary: false);
 
         try
         {
@@ -449,7 +449,7 @@ public class FirstRunModelsOnboardingTests
     public async Task Test8_NoInternet_ErrorMessageIsClear_AllowsContinuing()
     {
         var (vm, settingsService, tempFile, modelMgr, summaryMgr) = CreateTestContext(
-            seedCompleted: false, qwen06: false, qwen17: false, summary: false);
+            seedCompleted: false, parakeet: false, qwen17: false, summary: false);
 
         try
         {

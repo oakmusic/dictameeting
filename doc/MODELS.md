@@ -14,7 +14,7 @@ DictaMeeting utiliza una combinación sinérgica de modelos neuronales locales o
 | **Qwen3-ASR 0.6B** | INT8 `.onnx` | ~600 MB | `org.k2fsa.sherpa.onnx` | LIVE | Transcripción en vivo ultra-rápida en CPU (<1.5s de retardo). |
 | **Qwen3-ASR 1.7B** | INT8 `.onnx` | ~1.6 GB | `org.k2fsa.sherpa.onnx` | LIVE | Transcripción en vivo de alta precisión técnica (requiere 16 GB RAM). |
 | **Whisper (Tiny / Base / Small / Medium / Large-v3 Turbo)** | GGML `.bin` | 75 MB – 1.6 GB | `Whisper.net` (C++ AVX2) | FINAL | Transcripción definitiva por lotes sobre el archivo de audio consolidado. |
-| **Parakeet TDT 0.6B v3** (NVIDIA) | INT8 `.onnx` | ~640 MB | `org.k2fsa.sherpa.onnx` | LIVE / FINAL | Transcripción muy rápida en CPU, 25 idiomas europeos. Transductor: no genera texto en bucle. Opcional. |
+| **Parakeet TDT 0.6B v3** (NVIDIA) | INT8 `.onnx` | ~640 MB | `org.k2fsa.sherpa.onnx` | LIVE / FINAL | Transcripción muy rápida en CPU, 25 idiomas europeos. Transductor: no genera texto en bucle. Predeterminado en vivo. |
 | **Cohere Transcribe 2B** | INT8 `.onnx` | ~2.7 GB | `org.k2fsa.sherpa.onnx` | FINAL | Máxima precisión en 14 idiomas; el idioma se fija desde la reunión. Opcional. |
 | **PyAnnote Community-1** | `.onnx` | ~150 MB | `Microsoft.ML.OnnxRuntime` | FINAL / LIVE | Segmentación acústica y extracción de embeddings para diarización. |
 | **Qwen 2.5 1.5B Instruct** | GGUF (`Q4_K_M`) | ~986 MB | `LLamaSharp` / `llama.cpp` | LIVE | Generación de tarjetas de resumen acumulativo cada ~35s. |
@@ -38,7 +38,7 @@ DictaMeeting utiliza una combinación sinérgica de modelos neuronales locales o
   - Excelente comportamiento con mezclas bilingües (*Spanglish* habitual en reuniones de software).
   - Menos propenso que Whisper a bucles de repetición. Aun así, DictaMeeting fuerza el idioma de la reunión y limpia la salida (alfabetos ajenos y repeticiones), porque con ruido puede escribir en otro idioma.
 - **Recomendación**:
-  - `0.6B INT8`: Opción estándar recomendada para portátiles de oficina y CPUs de 4–8 núcleos.
+  - `0.6B INT8`: Alternativa ligera para portátiles de oficina y CPUs de 4–8 núcleos.
   - `1.7B INT8`: Para CPUs potentes (Intel i7/i9 o Ryzen 7/9) con 16+ GB de RAM.
 
 ### 2.3 Whisper (Transcripción Definitiva Post-Reunión)
@@ -51,8 +51,8 @@ DictaMeeting utiliza una combinación sinérgica de modelos neuronales locales o
   - `Large-v3 Turbo` (~1.6 GB): Precisión de vanguardia.
 - **Optimización de Hardware**: Compilado con soporte nativo para instrucciones AVX, AVX2 y FMA de procesadores modernos.
 
-### 2.3b Parakeet TDT 0.6B v3 y Cohere Transcribe (opcionales)
-- **Parakeet TDT 0.6B v3** (NVIDIA, licencia CC-BY-4.0): transductor de 25 idiomas europeos (incluye español; no euskera) con puntuación y mayúsculas. Es el más rápido en CPU y, al no ser un modelo de lenguaje autorregresivo, no inventa frases en bucle. Si está instalado y no eliges otro, es el que se usa para la transcripción en vivo.
+### 2.3b Parakeet TDT 0.6B v3 y Cohere Transcribe
+- **Parakeet TDT 0.6B v3** (NVIDIA, licencia CC-BY-4.0): transductor de 25 idiomas europeos (incluye español; no euskera) con puntuación y mayúsculas. Es el más rápido en CPU y, al no ser un modelo de lenguaje autorregresivo, no inventa frases en bucle. Es el modelo en vivo predeterminado; para la transcripción final el predeterminado es Qwen3-ASR 1.7B.
 
 > **Elegir los modelos.** En *Ajustes › Transcripción* hay dos desplegables: **Modelo en vivo** (solo modelos ligeros: Parakeet, Qwen3 0.6B y los Whisper Tiny, Base y Small descargados) y **Modelo final** (cualquiera, de más a menos preciso). Son los predeterminados de cada reunión nueva; al prepararla se pueden cambiar solo para esa reunión. Si el modelo elegido no está descargado, se usa el más rápido (en vivo) o el mejor (final) de los instalados y se avisa.
 - **Cohere Transcribe 03-2026** (Cohere, Apache 2.0, 2B parámetros): primero entre los modelos abiertos en el Open ASR Leaderboard multilingüe en su lanzamiento. Necesita el idioma explícito: DictaMeeting le pasa el de la reunión (en modo automático, español). Es el más pesado (~2,7 GB en disco) y más lento que Qwen3 1.7B en CPU.
